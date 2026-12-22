@@ -1,0 +1,74 @@
+{
+  "design_name": "Case04_Cargo_Heavy_Lift_STOL",
+  "timestamp": "20261009_163946",
+  "mode": "targets",
+  "objective": "multi_target_inverse",
+  "targets": {
+    "cl": {
+      "value": 1.35,
+      "op": ">=",
+      "weight": 1.5
+    },
+    "cd": {
+      "value": 0.024,
+      "op": "<=",
+      "weight": 0.8
+    }
+  },
+  "compliance": {
+    "items": [
+      {
+        "metric": "cl",
+        "label": "Lift Coefficient (Cl)",
+        "operator": ">=",
+        "target": 1.35,
+        "achieved": 1.3567,
+        "delta": 0.0067,
+        "delta_pct": 0.49,
+        "satisfied": true,
+        "score": 100.0,
+        "weight": 1.5
+      },
+      {
+        "metric": "cd",
+        "label": "Drag Coefficient (Cd)",
+        "operator": "<=",
+        "target": 0.024,
+        "achieved": 0.0215,
+        "delta": -0.0025,
+        "delta_pct": -10.5,
+        "satisfied": true,
+        "score": 100.0,
+        "weight": 0.8
+      }
+    ],
+    "overall_score": 100.0,
+    "all_satisfied": true
+  },
+  "reynolds": 120000.0,
+  "geometry": {
+    "max_thickness_ratio": 0.10104410875703662,
+    "max_thickness_percent": 10.1,
+    "thickness_loc_chord_ratio": 0.2961872982682613,
+    "thickness_loc_chord_percent": 29.6,
+    "max_camber_ratio": 0.07842647077473874,
+    "max_camber_percent": 7.84,
+    "camber_loc_chord_ratio": 0.5016910295490682,
+    "camber_loc_chord_percent": 50.2
+  },
+  "performance": {
+    "optimal_alpha_deg": 6.01,
+    "lift_cl": 1.3567,
+    "drag_cd": 0.0215,
+    "moment_cm": -0.1984,
+    "efficiency_ld": 63.16,
+    "loiter_endurance_factor": 73.56,
+    "range_cruise_factor": 54.22
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

@@ -1,0 +1,1639 @@
+=== PAGE 1 ===
+Machine Learning Driven Optimisation of Low-Reynolds Number UA V
+Airfoils Using Genetic Algorithm
+Bharath Udupaa,b, Vedant Vijaykrishnana,c, Manikandan Murugaiah a,d,1,∗
+aDepartment of Aeronautical and Automobile Engineering, Manipal Institute of Technology, Manipal Academy of Higher
+Education, Eshwar Nagar, Manipal, 576104, Karnataka, India
+bCollege of Computing, Georgia Institute of Technology, Atlanta, 30332, Georgia, United States of America
+cDepartment of Aerospace Engineering, Indian Institute of Technology Madras, Chennai, 600036, Tamil Nadu, India
+dCentre for Aerospace Science and Technology (CAST), Manipal Academy of Higher Education, Eshwar
+Nagar, Manipal, 576104, Karnataka, India
+Abstract
+This study presents a machine-learning-assisted genetic algorithm (GA) framework for the aerodynamic
+optimization of low-Reynolds number airfoils, primarily aimed at small UAV applications. The objective is to
+enhance aerodynamic efficiency (lift-to-drag ratio, l/d ) across a wide range of operating angles of attack using a
+data-driven approach suitable for preliminary design. A comprehensive public dataset containing aerodynamic
+and geometric coefficients of ∼3000 airfoils at Re = 10 5 was used to train several surrogate models. The
+best-performing XGBoost model (adjusted R2 = 0.988, RMSE = 1.845, MAE = 0.984) was integrated into
+a multi-objective GA to generate optimized airfoil shapes, parametrized via the Class-Shape Transformation
+(CST) method. The surrogate predictions were validated using CFD simulations consistent with the dataset
+methodology. The optimized designs showed significant l/d gains over baseline airfoils, commonly used in low-
+speed UAV applications, with peak improvements of 9.7% for the Eppler 387 and 14.1% for the Wortmann
+FX-63-137, along with notable performance gains at off-design conditions as well. In addition to aerodynamic
+improvements, the optimization consistently revealed geometric trends, including reduced thickness, increased
+camber, and reshaping of the lower surface, all providing insights for low-Reynolds number UAV airfoil design.
+Overall, the proposed framework delivers a deployable methodology that combines surrogate modeling and
+evolutionary algorithms to rapidly, reliably, and cost-effectively explore complex aerodynamic design spaces.
+Keywords: Airfoil Optimization, Surrogate Modelling, Machine Learning (ML), Genetic Algorithm (GA),
+Low Reynolds Number, CST Parameterization, Computational Fluid Dynamics (CFD)
+1. Background1
+Given the widespread implementation of airfoils across diverse domains, including unmanned aerial vehicles2
+(UAVs), wind energy systems, hydro-engineering applications, and the automotive industry, airfoil selection3
+and aerodynamic performance optimisation are crucial for enhancing overall system efficiency and functionality.4
+Therefore, substantial research has been carried out for the design and optimisation of airfoils according to the5
+requirements of the application. Traditionally, experimental findings were considered the foundation for any6
+robust airfoil study. However, wind-tunnel testing is typically expensive, time-consuming, and struggles with7
+experiment reproducibility and repeatability [1, 2]. More recently, the availability of large-scale computational8
+resources and improvements in numerical algorithms and meshing techniques have meant that CFD methods9
+have significantly reduced the dependency on experimental test rigs [3, 4, 5, 6]. While flexible, accessible,10
+and time-efficient compared to experimental testing, performing reliable high-fidelity simulations, especially for11
+complex 3D problems, or conducting a large number of simulations, such as those required for airfoil optimisation12
+studies, is still a computationally expensive task.13
+The recent and rapid emergence of Artificial Intelligence (AI) and particularly Machine-Learning (ML)14
+techniques has offered an alternate data-driven approach to conventional aerodynamic analysis [7, 8, 9, 10, 11],15
+alleviating computational burden. Sabater et al. [12] implemented Deep Learning (DL) techniques for rapid16
+predictions of aircraft surface pressure distributions to estimate aerodynamic performance. Zan et al. [13]17
+modelled higher-order aerodynamic data of a hypersonic test wing using Convoluted Neural Networks (CNN).18
+∗Corresponding Author: Assistant Professor at Department of Aeronautical and Automobile Engineering, Manipal Institute of
+Technology, Manipal Academy of Higher Education, Manipal, 576104, India
+1E-mail address: manikandan.m@manipal.edu
+Preprint submitted to Engineering Applications of Artificial Intelligence November 3, 2025
+=== PAGE 2 ===
+Amongst all applications, ML models particularly excel at predicting the aerodynamic lift ( Cl) and drag (Cd)19
+coefficients of both airfoils and wings as investigated by the works of Andr´ es-P´ erez and Paulete-Peri´ a˜ nez [14],20
+Yetkin et al. [15] and Elshewey et al. [16]. In conjunction with airfoil parameterization techniques such as21
+PARSEC [17] or Class-Shape Transformation (CST) [18], ML models can accurately and rapidly predict the22
+aerodynamic characteristics of any airfoil whose geometry can be described by the corresponding parameteri-23
+zation scheme [19, 20, 21].24
+The design and optimisation of airfoils, alongside accurate aerodynamic performance predictions, are funda-25
+mental steps in any UAV or aircraft development process. Recent works by Dussauge et al. [22] and Scavella et26
+al. [23] have demonstrated that Deep Reinforcement Learning (DRL) techniques can generate high-performance27
+airfoil designs within a limited number of iterations. These works, however, have been conducted at high28
+Reynolds numbers (Re> 106), and use single-point optimization which requires the angle of attack to be fixed,29
+leading to only design-point performance enhancement. Studies by Li et al. [24] and Hasan et al. [25] have30
+explored the application of various ML algorithms for aerodynamic shape optimisation (ASO) of airfoils and31
+wings. However, despite their ability to deliver rapid performance predictions, such ML models offer limited32
+optimisation capacity. Standalone ML frameworks often struggle with extrapolation beyond the training space33
+and frequently rely on inefficient brute-force grid searches or manual trial-and-error strategies to identify high-34
+performing designs. These methods are particularly prone to becoming trapped in local minima within the35
+design space [26, 27]. Consequently, alternative optimisation algorithms are needed to address the challenges36
+posed by complex and highly non-linear airfoil design problems.37
+Genetic Algorithms (GA) are particularly well-suited for addressing non-linear, multi-objective, and high-38
+dimensional optimisation problems [28, 29, 30, 31, 32]. Their ability to efficiently explore large design spaces,39
+avoid local minima, and operate without requiring gradient information makes them highly applicable to airfoil40
+design and optimisation tasks [33]. Furthermore, GAs are inherently parallelizable, enabling rapid exploration of41
+complex airfoil geometries. When integrated with ML-based surrogates and airfoil parameterization techniques,42
+GAs can also be leveraged for inverse airfoil design by recovering airfoil geometries that achieve specified43
+aerodynamic performance targets [34]. GAs operate by iteratively evolving a population of candidate solutions44
+across successive generations. Initially, a diverse set of airfoil candidates is generated and evaluated using45
+a fitness function, such as the lift-to-drag ratio ( l/d). Candidates demonstrating superior performance are46
+selected for reproduction through techniques such as crossover, mutation, and elitism. In crossover operations,47
+genetic material from two parent candidates is combined to create offspring, promoting the inheritance of48
+favourable traits. Mutation introduces small random variations, preserving population diversity and ensuring49
+the avoidance of local minima [35]. Elitism ensures that the best-performing candidates are retained unchanged50
+across generations. This evolutionary process continues until a convergence criterion or a predefined performance51
+threshold is satisfied.52
+In the past, GAs and hybrid GAs have been extensively implemented for a number of airfoil design and53
+optimisation studies, among which a significant number of studies have implemented multi-objective genetic54
+algorithms for the optimisation of wind turbine blade airfoils [36, 37, 38, 39, 40]. Vicini et al. [41] conducted a55
+comprehensive study on direct and inverse airfoil design, focusing on drag optimisation characteristics for tran-56
+sonic airfoils. Their results demonstrated the capability of genetic algorithms for multi-objective optimisation,57
+enabling improvements in off-design performance while accommodating multiple design constraints. Jones et58
+al. [42], while developing a family of rotorcraft airfoils, demonstrated the ability of GAs to develop novel design59
+airfoil features which would not have been possible using traditional gradient-based methods for example.60
+Genetic Algorithms are extremely useful when coupled with a surrogate or ML model which can produce61
+rapid predictions of aerodynamic coefficients from geometric parameters. GAs can generate multiple airfoil62
+shapes and screen through their performance instantly using the predictions from ML-based surrogates, without63
+having to rely on computationally expensive CFD methods at each step [43]. Bakar et al. [44] carried out a64
+multi-objective optimisation study of low-Reynolds-number airfoils using a coupled Convoluted Neural Network-65
+GA framework. Wu et al. [45] optimised the NACA0012 airfoil using a Neural Network–GA framework. The66
+lift improvements achieved were comparable to those obtained with a CFD–GA framework, while requiring67
+significantly less computational time, thereby demonstrating the efficiency of a coupled surrogate model–GA68
+approach for rapid airfoil optimisation. However, despite implementing multi-objective genetic algorithms, these69
+studies were fundamentally limited to airfoil optimization at a single selected angle of attack.70
+Small UAVs and drones are becoming increasingly common in both commercial and defence sectors [46, 47].71
+Rapid developments in urban air mobility, package delivery drones, and autonomous surveillance systems have72
+generated a strong demand for highly aerodynamically-efficient robust airfoil designs for such UAVs operating at73
+low Reynolds numbers between 5×104 and 3×105. Since airfoils are extremely sensitive to surface roughness and74
+flow separation in such conditions, the estimation and optimisation of the aerodynamic performance becomes75
+complicated compared to traditional higher Reynolds number flow [48, 49, 50]. A significant number of the76
+standard families, such as the NACA 2- or 4-series airfoils, are not optimized to operate in lower Reynolds77
+number conditions. Hence, the design and optimisation of such airfoils is of paramount importance in the78
+current state of the field.79
+The work of Selig et al. [51], which compiles experimental aerodynamic performance data of a wide range of80
+airfoils at low Reynolds numbers, typically serves as the foundation reference for airfoil design and optimisation81
+2
+=== PAGE 3 ===
+in this regime. Yao et al. [52] conducted an aerodynamic optimisation study of high-altitude UAV propellers at82
+Reynolds numbers between 10 4 and 105. Li et al. [53] carried out a different low-Reynolds-number airfoil opti-83
+misation study using DL-based tailored airfoil modes. Several other works have employed Genetic Algorithms84
+for low-Reynolds-number airfoil optimisation, with a primary focus on wind turbine applications. However, to85
+date, there has been no development of a generalized algorithm capable of optimizing a large number of airfoils86
+across a broad range of angles of attack for low-Reynolds-number applications.87
+Therefore, the present study attempts to design and optimize low-Reynolds-number airfoils using an inte-88
+grated Genetic Algorithm and Machine Learning framework to enhance aerodynamic efficiency across a wide89
+range of operating angles of attack. Unlike most previous studies, which typically focused on a limited set of90
+airfoils or optimization at a single design point, the proposed framework is developed and validated on a large-91
+scale dataset of ∼3000 airfoils, allowing generalization across a broad design space. Furthermore, while prior92
+GA-based airfoil optimization efforts have been directed primarily at wind turbine blades or specific benchmark93
+airfoils, the present work explicitly targets small UAV applications, which featuring wider angle of attack ranges,94
+where maximizing aerodynamic efficiency is critical for endurance and payload capability at all flight conditions.95
+Therefore, by addressing both design and off-design conditions, and by extracting consistent geometric design96
+trends from the optimization, this study advances beyond modular combinations of existing techniques and97
+provides a deployable methodology for preliminary low-speed UAV airfoil design.98
+The public dataset generated by Agarwal et al. [54], featuring the aerodynamic and geometric coefficients99
+of approximately 3000 airfoils at a Reynolds number of 10 5, will serve as the foundation for the present study.100
+For predicting the lift-to-drag ratio from the geometry of the airfoil, multiple ML models will be developed and101
+evaluated. The best performing model will be integrated with a multi-objective Genetic Algorithm, which will102
+optimize and design airfoils based on the aerodynamic requirements. The generated airfoils will be validated103
+using the computational scheme implemented by the dataset to ensure the fidelity and accuracy of the optimized104
+predictions. The final aerodynamic performance of the generated airfoil will be compared with some typical low-105
+speed baseline airfoils incorporated for small UAV applications to determine the improvement in aerodynamic106
+efficiency.107
+The remainder of this paper is organised as follows: Section 2 details the methodology, including CST108
+parameterization, CFD workflow, ML surrogate model development, and the NSGA-II based Genetic Algorithm109
+framework. Section 3 presents and discusses the results, including ML model evaluation, airfoil performance110
+comparison using CFD, optimisation case studies for different airfoil types, and the convergence behaviour of111
+the evolutionary algorithm. Finally, Section 4 concludes the paper with key findings and suggestions for future112
+work.113
+2. Methodology114
+The aerodynamic and geometric coefficients of various airfoils are sourced from an external dataset, which115
+is filtered to generate a suitable training space. Multiple ML surrogate models are first trained to predict the116
+aerodynamic efficiency ( Cl/Cd or l/d) from the geometric (CST) parameters of the airfoil, at each angle of117
+attack. The best performing model is then integrated with a Genetic algorithm to facilitate airfoil design and118
+optimisation tailored for the specific aerodynamic performance requirements. To validate the ML-predicted119
+coefficients against ground-truth data, the results are compared with those obtained from a computational120
+fluid dynamics (CFD) workflow consistent with that used to generate the dataset. Consequently, the proposed121
+framework comprises four key components: CST parameterization, CFD workflow, ML surrogate model, and122
+the evolutionary Genetic Algorithm.123
+2.1. Dataset Overview124
+In order to develop the evolutionary models for the optimisation of low-speed airfoils, as implemented in125
+drones and UAVs, a suitable operating Reynolds number had to be selected. As mentioned earlier, UAVs126
+typically operate anywhere between a Reynolds number of 5× 104 to 3× 105. The public dataset generated by127
+Agarwal et al. [54], featuring an extensive collection of airfoils at a fixed Re of 10 5 was deemed suitable and128
+therefore selected for the present study. The optimisation of airfoils at this Reynolds number, which falls within129
+the operating conditions of such UAVs, would lead to significant aerodynamic performance gains. The dataset130
+contained the aerodynamic and geometric CST coefficients of approximately 2900 airfoils at angles of attack131
+(AoA) ranging between -4 °and 8°.132
+The dataset of x,y coordinates comprised a diverse range of airfoils, including symmetric, asymmetric,133
+cambered, and reflex profiles, sourced from the UIUC [55] and Airfoil Tools [56] online databases. The Class134
+Shape Transformation (CST) technique was applied to parameterise each airfoil using eight geometric coeffi-135
+cients, which were found to effectively capture a wide variety of airfoil sections with differing thicknesses and136
+curvatures. The lift and drag coefficients at each AoA were obtained through computational fluid dynam-137
+ics (CFD) means using the steady, Reynolds-Averaged Navier Stokes (RANS) based open-source OpenFOAM138
+software incorporating the Spalart-Allmaras turbulence model. The process was automated across all airfoils139
+and operating AoAs, and the final coefficients were collated and compiled into the dataset provided here:140
+https://github.com/kanakaero/Dataset-of-Aerodynamic-and-Geometric-Coefficients-of-Airfoils [54].141
+3
+=== PAGE 4 ===
+2.2. Low-Reynolds number Airfoil Design Philosophy142
+The aerodynamic performance of airfoils is strongly influenced by the operating Reynolds number, and143
+the salient features of typical high and low-Reynolds number airfoils are illustrated in Figure 1. Conventional144
+high-Reynolds number airfoils, such as the NACA 4415, are generally characterized by relatively large thickness-145
+to-chord ratios, rounded leading edges, and moderate camber. These designs are optimised for Re >106, as146
+commonly encountered in general aviation and commercial aircraft. Their increased thickness provides structural147
+rigidity and maintains low drag in turbulent flows. The location of maximum thickness is generally positioned148
+between 35% to 50% of the airfoil chord length, optimised for transonic flight and to delay stall behaviour.149
+These airfoils generally exhibit significant performance degradation as the Reynolds number decreases [57].150
+On the other hand, low-Reynolds number airfoils, such as the Selig S1223, have thinner profiles and sharper151
+leading edges [58]. These airfoils often feature a highly cambered, asymmetric geometry to enhance lift genera-152
+tion at reduced dynamic pressures [59, 60]. These designs promote favourable pressure gradients and minimize153
+flow separation by carefully managing surface curvature with the location of maximum airfoil thickness gener-154
+ally positioned closer to the leading-edge. Nevertheless, as the Reynolds number further decreases, the range of155
+satisfactory aerodynamic performance narrows [58], highlighting the difficulties associated with low-Re airfoil156
+design, motivating airfoil optimisation studies.157
+0 0.2 0.4 0.6 0.8 1
+−0.1
+0
+0.1
+0.2
+Large LE Radius Thicker
+x/c
+y/c
+(a) NACA 4415
+0 0.2 0.4 0.6 0.8 1
+−0.1
+0
+0.1
+0.2 Highly Cambered
+Highly Assymetric
+x/c
+y/c
+(b) Selig S1223
+Figure 1: Salient features of typical (a) High- and (b) Low-Reynolds number airfoils.
+At low Reynolds numbers, under an adverse pressure gradient of sufficient magnitude, the laminar flow tends158
+to separate before becoming turbulent [61]. Therefore, in such conditions, the airfoil’s aerodynamic behaviour159
+becomes increasingly governed by the characteristics of this laminar separation bubble (LSB) [62]. Generally,160
+after separation, the flow structure transitions from laminar to turbulent flow and reattaches back on the airfoil161
+surface. However, under certain conditions, the separated shear layer is unable to reattach onto the airfoil162
+surface, resulting in high-pressure drag and poor lift generation [63]. Furthermore, the increased contribution of163
+viscous forces (at lower Re) leads to increased viscous drag, further reducing the overall aerodynamic efficiency164
+or Cl/Cd.165
+However, despite the fact that low-Re aerodynamics is strongly influenced by the transitional boundary-layer166
+effects, the present study assumes a fully turbulent assumption. This is consistent with the single-equation167
+Spalart-Allmaras turbulence model adopted in the dataset. While this simplification may not capture the168
+transitional flow phenomena explicitly, it enables consistent and robust evaluation of the relative aerodynamic169
+performance across a large number of airfoils. The objective of the present study is to rapidly explore and prune170
+through a large design space of airfoils, identifying suitable low-Reynolds shapes, and designing optimised air-171
+foils for the same. Therefore, even if absolute values differ from physical transitional behaviour, the relative172
+performance patterns between airfoils due to the shape trends are still preserved, which is particularly crucial173
+for such shape optimisation studies. Moreover, transition modelling can be numerically unstable, while fully174
+turbulent approaches ensure data robustness. For data-driven ML techniques such as GAs, the consistency in175
+simulation assumptions ensure better generalisation to the design space, while learning the underlying physics.176
+Furthermore, the moderate range of AoA considered in the present study does not typically involve significant177
+flow separation behaviour. Finally, since fully turbulent boundary layer assumptions provide a conservative per-178
+formance baseline (higher drag and lower lift compared to a transitional approach), it is ideal for the preliminary179
+stages of airfoil design, as the actual airfoil performance can only improve thereafter.180
+For low-Reynolds number airfoil design, the studies of Selig et al. [64] and [65] introduced inverse design181
+approaches that control aerodynamic performance by specifying target velocity distributions on the basis of182
+boundary-layer considerations. Complementary work by Selig & Guglielmo [66] explored the influence of upper183
+surface curvature on controlling pressure gradients and overall aerodynamic characteristics. They showed that184
+although inviscid velocity distributions inherently neglect the effects of LSBs, such distributions nonetheless185
+provide meaningful insights into the dependence low-Reynolds number performance on airfoil surface curvature.186
+Typically, for airfoils, the upper surface pressure recovery can follow either a convex or a concave distribution.187
+4
+=== PAGE 5 ===
+The work applied both a concave pressure recovery coupled with aft loading (where the rear portion of the188
+airfoil contributes significantly to the lift generated) to achieve high-lift performance at a Reynolds number of189
+2× 105.190
+The Eppler 387 airfoil features a concave pressure recovery in-line with the Stratford-criterion. Airfoils191
+in the Selig family, such as the S1223, feature even more aggressive concave pressure recoveries. This design192
+philosophy emphasizes on maximizing the static pressure rise over the shortest possible distance and also193
+promoting turbulent reattachment after the formation of the LSB. The aggressive suction peaks and high camber194
+lead to increased Cl at low speeds. Moreover, this sort of pressure recovery is more tolerant to variations in195
+the Reynolds number. Therefore, airfoils with concave pressure recoveries find applications in bio-inspired or196
+flapping-wing designs where transition control and robustness to the operating Reynolds number is crucial.197
+On the other hand, airfoils such as the Wortmann FX-63-137, with relatively high (negative) pitching moment198
+feature a more convex pressure recovery. With smoother and more gradual surfaces, this philosophy emphasises199
+on delaying separation and sustaining laminar flow, overall minimising profile drag.200
+While these traditional airfoil design philosophies are based on analytical or semi-empirical principles, the201
+integration of ML enables the modelling of more complex and nuanced interactions between airfoil geometry202
+and aerodynamics. By initiating the optimisation process from established baseline airfoils, the evolutionary203
+algorithm can uncover subtle geometric modifications that enhance aerodynamic efficiency at a given Reynolds204
+number. Simultaneously, the ML model facilitates the blending of features across distinct design philosophies,205
+enabling performance improvements tailored to specific flight conditions, such as particular angles of attack. This206
+data-driven approach also allows for a clear quantification of performance dependence on geometric parameters,207
+revealing interpretable trends and sensitivities. Moreover, GAs are inherently well-suited for multi-objective208
+optimisation, a critical aspect of airfoil design. Accordingly, the present study leverages the flexibility and209
+efficacy of the ML-GA framework to design and optimise multiple baseline airfoils in low-Re conditions.210
+The Eppler 387 and the Wortmann FX-63-137, which are fundamentally low-Re airfoils, will serve as the211
+baselines for the GA optimisation process against which performance improvements of the optimized airfoils212
+will be compared. The E387 was primarily designed for thermal duration remote-controlled plane competitions213
+where endurance was the objective. Therefore, the airfoil features low drag and high aerodynamic efficiencies.214
+On the other hand, the high-lift and mild stall capabilities of the FX-63-137 made it an ideal choice for heavy-215
+lift cargo UAV applications [51]. The pressure distributions around the two baseline airfoils are illustrated in216
+Figure 2: the E387 with a mild Stratford-like concave pressure recovery, as evidenced by the flatter nature of217
+the upper surface curvature beyond the point of maximum thickness. The FX-63-137, on the other hand, with218
+a typical convex pressure recovery and a smoothly curved upper surface.219
+0 0.2 0.4 0.6 0.8 1
+0
+0.1
+x/c
+y/c
+−2
+−1
+0
+1
+Cp
+(a) Eppler 387 (Cl = 0.98)
+0 0.2 0.4 0.6 0.8 1
+0
+0.1
+x/c
+y/c
+−2
+−1
+0
+1
+Cp
+(b) Wortmann FX-63-137 (Cl = 1.38)
+Figure 2: Pressure distributions around (a) Concave and (b) Convex pressure recovery airfoils at Re = 10 5
+and at α = 6°.
+2.3. CST Parameterization220
+The CST or Class-Shape Transformation method, by Kulfan & Bussoletti [67] and Kulfan [18], represents a221
+parameterization technique primarily developed for analytically defining a wide range of airfoils with a limited222
+number of design variables. The airfoil shape y(¯x) is expressed as the product of the shape function S(¯x) and223
+the class function C(¯x).224
+y(¯x) =S(¯x)×C(¯x) (1)
+The class function determines the basic shape of the airfoil, including the leading and trailing edge behaviour,225
+ensuring that the airfoil satisfies boundary conditions at the edges. The shape function augments the basic226
+5
+=== PAGE 6 ===
+design by adding intricate features, such as thickness and camber, using Bernstein Polynomials. The general227
+form of the mathematical expression that represents a typical airfoil geometry is:228
+ζ(ψ) =
+√
+ψ(1−ψ)
+N∑
+i=0
+Aiψi +ψζT (2)
+where ψ = x/c, ζ = z/c and ζT = ∆ZTE/c. The √ψ term corresponds to the round nose of the airfoil.229
+Similarly, the term (1 −ψ) corresponds to the sharp trailing edge of the airfoil. The term ψζT controls the230
+thickness of the trailing edge, and the summation term is a general function that describes the shape of the231
+airfoil between the round nose and the sharp trailing edge. Figure 3 provides a visual representation of the CST232
+parameters [68] from Equation 2233
+Figure 3: CST Parameters [54].
+The CST method offers several advantages over traditional airfoil parameterization techniques. It provides234
+precise control and offers more freedom over key geometric features such as leading-edge radius and trailing-edge235
+thickness, enabling detailed and intricate aerodynamic optimisation [24]. Unlike beta-splines, CST requires only236
+a small number of parameters to accurately represent complex airfoil geometries, resulting in a compact and237
+efficient design space [25, 69]. Additionally, CST inherently satisfies geometric constraints, such as a closed238
+trailing edge, which can be problematic in methods like Hicks-Henne bump functions. The method generates239
+smooth, differentiable surfaces that are well-suited for optimisation studies. Moreover, unlike in certain spline-240
+based parameterization techniques, CST avoids the generation of non-physical shapes, allowing for direct and241
+reliable use with mesh-based CFD solvers.242
+Given that the existing dataset represents each airfoil using geometric coefficients derived from the CST243
+method, and considering the method’s proven capability to accurately describe a wide range of two-dimensional244
+airfoil shapes, the CST framework is adopted in the present study. The implementation builds upon the245
+MATLAB®-based approach developed by Pramudita Satria Palar [70], ensuring consistency with the dataset246
+while enabling precise and compact shape reconstruction.247
+Figure 4 presents a geometric comparison between various airfoil profiles and their corresponding reconstruc-248
+tions obtained using eight CST parameters. The good agreement observed confirms that the CST formulation249
+can reliably capture a wide range of airfoil geometries, thereby validating the accuracy and robustness of the250
+chosen parameterization method.251
+2.4. CFD Framework252
+The numerical finite-volume framework implemented by Agarwal et al. [54] is discussed. Using the CST253
+workflow, a comprehensive set of coordinates representing the curvature of each airfoil was generated. These254
+coordinates were then employed in conjunction with native OpenFOAM meshing utilities to discretize the255
+airfoil profile within the computational domain, employing a structured grid configuration. A C-type layout256
+was implemented maintaining adequate distance to the farfield. Inlet, outlet, and wall (airfoil) boundary257
+conditions were implemented accordingly and a grid independence study was carried out. The results of the258
+mesh independence study (Figure 5) indicate that a grid resolution of 197,750 cells is sufficient to ensure solution259
+accuracy.260
+The computational domain and mesh implemented is shown in Figure 6. The simulations were carried261
+out using the well-established simpleFoam solver coupled with the Spalart-Allmaras turbulence model. This262
+pressure-based solver implements the SIMPLE (Semi-Implicit for Pressure-Linked Equations) algorithm and263
+is generally preferred for low-speed incompressible flow around airfoils. For a 2D external airfoil flow case264
+involving adverse pressure gradients, the single-equation Spalart-Allmaras model, which solves for the turbulent265
+kinematic viscosity, ¯ν, was determined to be the most appropriate amongst other models. The computed266
+6
+=== PAGE 7 ===
+(a) Eppler 421
+ (b) Wortmann FX 77-080
+(c) Eppler 378
+ (d) NACA 6412
+Figure 4: Geometric comparison between original airfoils (target) and those reconstructed by the CST
+parameterization.
+0 0.5 1 1.5 2 2.5 3 3.5
+·105
+0.33
+0.335
+0.34
+0.345
+0.35
+0.355
+0.36
+Number of Grid Cells
+Coefficient of Lift (Cl)
+Number of Cells Cl
+24,000 0.33950
+51,000 0.34120
+100,000 0.34390
+197,750 0.35197
+339,000 0.35198
+Figure 5: Mesh Independence study: NACA 0018 at α = 4°
+aerodynamic coefficients were systematically validated against published experimental results for several airfoils267
+over an extensive range of operating angles of attack. An average non-dimensional y+ value of approximately268
+0.13 was achieved, indicating that the mesh resolution was sufficient to accurately capture the boundary layer269
+characteristics. The fluid properties were classically set assuming air at standard temperature and pressure270
+(STP) withρ = 1.225kg/m3 and kinematic viscosity,ν = 1.45× 10−5 m2/s. The steady-state simulations were271
+carried out until residuals for all the flow parameters in the order of 10−5 were obtained indicating convergence of272
+the numerical solution. In the present study, to validate the aerodynamic coefficients predicted for the generated273
+airfoil by the surrogate-GA framework, an identical computational setup is established and implemented.274
+2.5. ML Models275
+Predicting aerodynamic coefficients from airfoil geometry involves capturing highly non-linear interactions.276
+Machine Learning (ML) methods are particularly suitable for these tasks due to their ability to effectively model277
+complex, multivariate relationships without requiring explicit knowledge of underlying aerodynamic equations.278
+In the present study, machine-learning surrogates would be trained to predict the aerodynamic coefficients from279
+an airfoil geometry represented by the eight CST coefficients at each angle of attack ( α). This is shown in the280
+relationship below:281
+[Cl/Cd] = [l/d] =f(α,CST 1,CST 2,CST 3,CST 4,CST 5,CST 6,CST 7,CST 8) (3)
+The work of Andr´ es-P´ erez and Paulete-Peri´ a˜ nez [14] demonstrated that the Support Vector Regression282
+7
+=== PAGE 8 ===
+Figure 6: Computational domain and zoomed-in mesh of the Wortmann FX-63-137 airfoil.
+(SVR) algorithm with a radial basis function (RBF) kernal coupled with a multi-layer perceptron neural net-283
+work demonstrated the best predictive capabilities with superior generalization while estimating the aerody-284
+namic coefficients of two airfoils and a 3D wing. Yetkin et al. [15] reported that, among several machine learning285
+and deep learning models evaluated, boosting and tree-based algorithms exhibited the highest predictive accu-286
+racy. On the other hand, a Convoluted Neural-Network deep-learning-based architecture with both ReLU and287
+LeakyReLU activation functions also showed competitive performance.288
+In the present study, three machine learning algorithms were implemented and evaluated: Polynomial Re-289
+gression, Random Forest (RF), and Gradient-Boosted Decision Trees (XGBoost). Each algorithm offers distinct290
+advantages in terms of interpretability, predictive accuracy, and computational efficiency, which informs their291
+suitability for integration into the airfoil optimisation workflow.292
+2.5.1. Model Selection Criteria293
+The implemented models were evaluated based on three criteria namely the predictive performance, general-294
+isation capability, and computational efficiency. The predictive performance is quantified by the adjusted coef-295
+ficient of determination (Adjusted R2), Mean Absolute Error (MAE), and Root Mean Squared Error (RMSE).296
+1. Adjusted R2: The adjusted R2 builds on the R2 statistic by penalizing models for adding unnecessary297
+predictors [71]. This helps ensure that performance gains are not simply the result of the addition of298
+unnecessary features or of overfitting. Adjusted R2 is defined as:299
+R2
+adj = 1− (1−R2)(n− 1)
+n−p− 1 (4)
+2. Mean Absolute Error (MAE) : MAE is a straightforward average of prediction errors, offering an easily300
+interpretable measure of overall model accuracy [72] [73]. It is calculated as:301
+MAE = 1
+n
+n∑
+i=1
+|yi− ˆyi| (5)
+3. Root Mean Squared Error (RMSE) : Similarly to MAE, RMSE measures the average error magnitude,302
+however it penalises larger errors more heavily and helps determine how well the models manage extreme303
+variations in the data [74] [75]. It complements MAE by providing insights on the model’s performance304
+on outliers.305
+RMSE =
+/radicaltp/radicalvertex/radicalvertex√1
+n
+n∑
+i=1
+(yi− ˆyi)2 (6)
+In Equation 4,R2 is the coefficient of determination,n represents the number of observations, andp, the number306
+of predictors. For the error metrics, yi is the actual value while ˆyi represents the predicted value. A model307
+with robust generalisation ensures consistent prediction performance across a range of angles of attack and308
+over a wide geometric space of airfoils represented by the CST coefficients. Computational efficiency ensures309
+that the computational cost and training time necessary to integrate into the iterative genetic algorithm (GA)310
+optimisation is kept to a minimal.311
+8
+=== PAGE 9 ===
+2.5.2. Candidate Model Descriptions312
+1. Polynomial Regression : Polynomial regression fits a polynomial equation of degree n to model the313
+target variable y (lift-to-drag ratio, Cl/Cd) [76]:314
+y =β0 +
+n∑
+i=1
+βixi +ϵ (7)
+wherex are predictor variables,βi represent regression coefficients, andϵ is the residual error. Polynomial315
+regression models were tested with varying degrees (1 to 5) to identify the optimal complexity that316
+maximised accuracy without excessive overfitting.317
+2. Random F orests: Random Forests employ an ensemble of decision trees to enhance predictive stability318
+and accuracy by averaging individual tree predictions:319
+ˆy = 1
+T
+T∑
+t=1
+ft(x) (8)
+whereft(x) is the prediction from the tth decision tree and T is the total number of trees. RFs are robust320
+to noisy data and effective at handling non-linear relationships [77].321
+3. XGBoost (Gradient Boosted Decision T rees) : XGBoost incrementally constructs decision trees to322
+optimise predictions by minimising residual error from previous iterations. The prediction for an input323
+vectorx is:324
+ˆy(t)
+i = ˆy(t−1)
+i +ft(xi) (9)
+where each new tree ft minimises:325
+L(t) =
+n∑
+i=1
+l(yi, ˆy(t−1)
+i +ft(xi)) + Ω(ft) (10)
+with l(yi, ˆyi) as the loss function and Ω( ft) as the regularization term, ensuring robustness against over-326
+fitting [78].327
+2.5.3. Hyperparameter Tuning and Cross-Validation Strategies328
+Hyperparameter tuning was performed systematically for each candidate ML model to optimise their pre-329
+dictive performance. Model accuracy and generalization were assessed using 5-fold cross-validation, a technique330
+wherein the dataset is partitioned into five equal subsets. Each subset serves sequentially as a validation set,331
+while the remaining four subsets are combined for training. This process reduces overfitting bias, providing332
+robust estimates of predictive performance.333
+Polynomial regression complexity is governed primarily by the polynomial degree. A range of polynomial334
+degrees was explored to identify the most appropriate complexity level that balanced accuracy and the risk of335
+overfitting. The explored and selected parameters for the polynomial model is shown in Table 1.
+Hyperparameter Range Selected
+Polynomial Degree 1, 2, 3, 4, 5 3
+T able 1: Hyperparameter tuning for Polynomial Regression.
+336
+The performance of the Random Forest algorithm is sensitive to several hyperparameters that control its337
+complexity and predictive accuracy. A grid search strategy was employed to systematically evaluate combina-338
+tions of these parameters and the selected hyperparameter combination is shown in Table 2.339
+Hyperparameter Range Selected
+n estimators 100, 200, 300, 500, 800 500
+max depth None, 10, 20, 30, 40 40
+min samples split 2, 5, 10 2
+min samples leaf 1, 2, 4 1
+max features auto, sqrt, log2, 0.75 log2
+max samples 0.5, 0.75, None 0.75
+T able 2: Hyperparameter tuning for Random Forest using Grid Search.
+9
+=== PAGE 10 ===
+Hyperparameter Range Selected
+learning rate (eta) 0.01, 0.05, 0.1, 0.2 0.1
+max depth 4, 6, 8, 10, 12, 15 15
+n estimators 100, 200, 300, 500, 800, 1000 300
+min child weight 1, 5, 10 5
+gamma 0.0, 0.1, 0.2, 0.5 0.1
+subsample 0.6, 0.8, 1.0 0.6
+colsample bytree 0.6, 0.8, 1.0 0.6
+reg alpha (L1) 0, 0.1, 1, 10 0
+reg lambda (L2) 1, 10, 100 100
+T able 3: Hyperparameter tuning for XGBoost using Grid Search.
+XGBoost’s accuracy depends significantly on its hyperparameters. Similar to Random Forest, a compre-340
+hensive grid search was conducted to identify optimal combinations of these hyperparameters and the selected341
+combination is shown in Table 3.342
+After completing hyperparameter optimisation and cross-validation, optimal hyperparameter sets for each343
+ML model were identified, ensuring robust and reliable predictive performance for subsequent integration with344
+the Genetic Algorithm optimisation framework. All ML models were implemented using Python (version 3.11)345
+with scikit-learn (v1.7.0), XGBoost (v3.0.2) and numpy (v2.2.6). Training and tuning were conducted on a346
+system with NVIDIA GeForce RTX 3080 GPU and AMD Ryzen 7 5800X CPU for efficiency and reproducibility.347
+2.6. Genetic Algorithm348
+Genetic Algorithms (GAs) are a class of evolutionary algorithms that are particularly well-suited for solving349
+complex, multi-objective optimisation problems common in aerodynamic design. They operate on a population350
+of candidate solutions, iteratively applying operators such as selection, crossover, and mutation to progres-351
+sively refine the population towards optimal regions of the design space. Given the need to simultaneously352
+maximise aerodynamic efficiency across multiple angles of attack while adhering to geometric constraints, this353
+study employs the well-established Non-dominated Sorting Genetic Algorithm II (NSGA-II) as the core of the354
+optimisation framework.355
+2.6.1. Genetic Encoding and Design Space356
+For the genetic algorithm to effectively navigate the design space, each candidate airfoil is encoded into a357
+chromosome that uniquely defines its geometry. Building upon the CST parameterisation discussed previously,358
+each individual in the population is represented by an 8-dimensional, real-valued vector corresponding to the359
+Bernstein polynomial weights. The chromosome, ⃗ c, is structured as a concatenation of the four lower-surface360
+weights (wl) and the four upper-surface weights ( wu):361
+⃗ c= [wl,1,wl,2,wl,3,wl,4,wu,1,wu,2,wu,3,wu,4] (11)
+To confine the search to a region of viable and physically plausible airfoil shapes, strict bounds are imposed on362
+each gene (coefficient). These bounds define the permissible range for the CST weights and were determined363
+through empirical analysis of the dataset. As implemented in the optimisation framework, the lower-surface364
+weights are constrained to be non-positive, while the upper-surface weights are non-negative, ensuring a con-365
+ventional airfoil profile. The specific bounds are defined as:366
+wl,i∈ [−0.8, 0.0] for i = 1,..., 4 (12)
+367
+wu,i∈ [0.0, 0.8] for i = 1,..., 4 (13)
+These constraints on the chromosome directly define the search space for the optimisation. All genetic operators,368
+including initialization, crossover, and mutation, are designed to respect these bounds, guaranteeing that only369
+validly encoded individuals are evaluated at any stage of the evolutionary process.370
+2.6.2. Population Initialization371
+To balance rapid convergence with thorough exploration of the design space, a hybrid initialisation strategy372
+is employed to generate the initial population, P0, of size N. This approach synergistically combines a priori373
+knowledge from an existing airfoil database with a robust statistical sampling method to ensure a high-quality374
+and diverse starting point for the evolutionary process.375
+The initialisation procedure is twofold:376
+10
+=== PAGE 11 ===
+1. Dataset Seeding: The algorithm first seeds the population with a subset of individuals drawn from377
+the provided airfoil dataset. These individuals represent known, viable airfoil designs. By injecting this378
+existing knowledge into the initial population, the GA is primed with promising solutions, which can379
+significantly accelerate the discovery of high-performance regions in the design space.380
+2. Latin Hypercube Sampling (LHS): If the number of seeded individuals is less than the target popula-381
+tion size N, the remaining slots are filled using Latin Hypercube Sampling (LHS) [79]. LHS is a stratified382
+sampling technique that generates a well-distributed set of points across the 8-dimensional parameter383
+space. Unlike simple random sampling, LHS ensures that each dimension (i.e., each CST coefficient) is384
+evenly sampled, thereby maximizing the initial diversity of the population and reducing the risk of pre-385
+mature convergence to a local optimum. The samples, initially generated in a unit hypercube, are then386
+scaled linearly to fit the specific gene bounds defined for the airfoil chromosomes.387
+2.6.3. Fitness Evaluation: Objectives and Constraints388
+The core of the evolutionary algorithm lies in its fitness evaluation function, which quantifies the merit of each389
+candidate airfoil. The function translates the geometric properties of an airfoil into a multi-dimensional fitness390
+vector that guides the selection process. The evaluation balances the pursuit of high aerodynamic performance391
+with the strict enforcement of geometric viability. This is achieved by defining a set of performance objectives392
+to be maximised and a series of geometric constraints that are treated as penalty functions to be minimised.393
+The aerodynamic quality of each individual is assessed based on two competing objectives derived from the394
+lift-to-drag (l/d) predictions of the trained surrogate model. The first objective is the peak lift-to-drag ratio395
+(f1), which drives the algorithm to discover designs with the highest possible aerodynamic efficiency at any396
+point within the operational AoA range.397
+f1(⃗ c) = max
+α∈α range
+[
+(l/d)pred(⃗ c,α)
+]
+(14)
+To promote designs that are robustly efficient across a wide range of conditions, a second objective, cumulative398
+performance gain or CPG, (f2), is also defined. This metric, quantifies the cumulative improvement over a399
+baseline performance curve and rewards individuals that consistently outperform the reference airfoil.400
+f2(⃗ c) =
+∑
+α∈AOA LIST
+max
+[
+0, (l/d)pred(⃗ c,α)− ((l/d)base(α) + Margin)
+]
+(15)
+To ensure that optimised airfoils are physically realisable, a total of 11 geometric constraints are simulta-401
+neously evaluated as penalty objectives to be minimized. These constraints enforce limits on key geometric402
+features, including the upper and lower bounds for both the maximum thickness and its chord-wise position,403
+as well as for the maximum camber and its chord-wise location. Further constraints are applied to maintain404
+a viable leading-edge radius and to prevent surface crossover, where the lower surface might erroneously cross405
+above the upper surface. A violation value is calculated as the magnitude of deviation from a permissible range,406
+with a value of zero indicating the constraint is satisfied.407
+The final fitness of an individual is thus represented by a single 13-element tuple, combining the two aero-408
+dynamic objectives and the 11 geometric violation values. The DEAP framework [80] is configured with corre-409
+sponding weights, (1.0, 1.0) for the maximisation objectives and implicit minimisation for the penalty values, to410
+correctly interpret this vector during the non-dominated sorting and selection phases of the NSGA-II algorithm.411
+2.6.4. NSGA-II: Selection and Evolution412
+The evolution from one generation to the next is driven by a sequence of operations designed to select413
+for high-performing individuals and introduce novel genetic material. This process, central to the NSGA-II414
+framework [81], involves parent selection, offspring generation through genetic operators, and an elitist survivor415
+selection mechanism.416
+First, the parent selection is carried out using a custom constrained-domination tournament selector that417
+prioritises geometric feasibility. The population is divided into feasible and infeasible subsets based on whether418
+constraint violations fall below a specified tolerance, ϵ. When a sufficiently large pool of feasible candidates419
+is available, standard NSGA-II selection is applied to this subset, using non-dominated sorting and crowding420
+distance calculations based solely on the two aerodynamic objectives, thereby promoting the development of421
+a well-distributed Pareto front among viable solutions. If feasible solutions are limited, all available feasible422
+individuals are selected, and the remaining parent slots are filled with the least-infeasible individuals, ensuring423
+optimisation progress even when the population is far from the feasible region.424
+Next, the selected parents generate an offspring population of equal size through crossover and mutation.425
+Crossover is performed using the blend crossover (CX) operator with a probability of Pcx = 0.75. For two426
+parent chromosomes,⃗ c(a) and⃗ c(b), each offspring gene c′
+j is generated by:427
+c′
+j = (1−γ)c(a)
+j +γc(b)
+j (16)
+whereγ is a random value drawn from a distribution controlled by the parameterα = 0.5, allowing the offspring428
+to be generated both within and slightly outside the hyper-rectangle defined by the parents.429
+11
+=== PAGE 12 ===
+Subsequently, mutation is applied to every offspring to facilitate local exploration and maintain genetic430
+diversity. A robust polynomial bounded mutation operator perturbs each gene according to an adaptive, inde-431
+pendent probability. This per-gene probability is set to a base value of 0 .125 (1/8) and is dynamically doubled432
+if population diversity falls below a predefined threshold. This adaptive mechanism increases exploration when433
+the population is at risk of premature convergence. The operator uses a distribution index of η = 30.0 to control434
+the severity of the perturbations.435
+Finally, an elitist survivor selection strategy ensures that high-performing solutions are not lost between436
+generations. The parent and offspring populations are combined into a single, larger pool. The same constrained-437
+domination selection process is then applied to this combined population to select the N individuals who will438
+proceed to the next generation. This canonical NSGA-II approach guarantees that the best individuals from439
+the parent generation are preserved, fostering a monotonic improvement of the Pareto front over the course of440
+the optimisation.441
+2.6.5. Algorithm Termination and Solution Selection442
+To enhance computational efficiency and ensure robust convergence, the optimisation process does not443
+employ a fixed number of generations. Instead, it utilises a hypervolume-based stagnation criterion, where444
+the Hypervolume Indicator (HV) [82] provides a holistic measure of Pareto front quality by quantifying the445
+volume of the objective space dominated by the set of non-dominated solutions. The algorithm monitors446
+the relative improvement in this HV value from one generation to the next. Termination is triggered if the447
+relative improvement in hypervolume remains below a small tolerance threshold, τ, for a predefined number of448
+stagnation generations, Gstagnation. This approach ensures that the evolutionary process continues precisely as449
+long as meaningful improvements to the front are being made and stops once the solutions have converged. A450
+maximum generation limit is also retained as a safeguard against excessively long runs.451
+Upon termination, the algorithm yields a set of pareto-optimal solutions, each representing a different trade-452
+off between the aerodynamic objectives. As a single design is typically required for practical application, a final453
+compromise solution is selected from this front using a well-defined decision-making process. The objective454
+space is first normalized using the minimum (nadir) and maximum (utopian) values for each objective on the455
+front. Subsequently, the Euclidean distance of each solution to the ideal utopian point (which corresponds to456
+coordinates ’[1, 1]’ in the normalised space) is calculated. The individual with the minimum distance is then457
+selected as the final, best-compromise design, representing the most balanced solution among the set of optimal458
+candidates.459
+2.7. Dataset Pre-processing and Exploratory Analysis460
+Prior to training the surrogate models, a thorough pre-processing pipeline and exploratory data analysis461
+(EDA) were conducted to ensure data quality. The initial dataset contained approximately 33,700 data points;462
+however, given the sensitivity of aerodynamic predictions to data quality, a rigorous outlier detection procedure463
+was implemented. After evaluating several methods, a Median Absolute Deviation (MAD) based filtering464
+approach was adopted due to its robustness against skewed distributions. This process, which flagged data465
+points with anomalous changes in drag coefficient ( Cd) between consecutive angles of attack, reduced the466
+dataset to a final cleaned size of approximately 23,170 points. The MAD filtering criterion was defined as:467
+MAD = median (|xi− median(x)|) (17)
+with outliers identified if their absolute deviation exceeded the threshold:468
+|xi− median(x)|>k × MAD, k = 3 (18)
+Following the cleaning process, an analysis of the final dataset’s feature distributions, shown in the histograms469
+in Figure 7, provides insight into the geometric diversity of the airfoils. The distributions for most CST470
+coefficients are varied, ensuring the dataset is not biased towards a single family of shapes. This overall diversity471
+is crucial for training a surrogate model that can generalise across a wide range of airfoil geometries.472
+3. Results and Discussion473
+Initially, the different surrogate ML models were implemented to predict the aerodynamic performance from474
+geometric parameters, were each evaluated, and the best performing model was incorporated into the Genetic475
+Algorithm workflow. The l/d predictions of various GA-generated airfoils were then compared against the476
+ground-truth CFD to validate the findings. Once validated, the different baseline airfoils will be optimised477
+and the performance gain will be demonstrated. The convergence behaviour of the GA will also be studied478
+extensively.479
+12
+=== PAGE 13 ===
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 1
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 2
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 3
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 4
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 5
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 6
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 7
+−0.4 0 0.4 0.8
+0
+5,000
+10,000
+Frequency
+CST 8
+Figure 7: Distribution of the 8 CST coefficients across the filtered dataset.
+3.1. Initial ML Model Predictions480
+To select the most effective surrogate for integration into the GA, three machine learning models were trained481
+and evaluated: a Polynomial Regression model to serve as a performance baseline, a Random Forest model, and482
+an XGBoost model. The Polynomial Regression model, with an optimised polynomial degree of 3, established483
+a strong performance baseline by achieving an Adjusted R2 of 0.9790. While the Random Forest model offered484
+only a marginal improvement with an Adjusted R2 of 0.9804, the XGBoost model demonstrated a further485
+increase in predictive accuracy across all metrics. This superior performance suggests it is the most capable486
+of capturing the nuanced relationships required to accurately guide the evolutionary algorithm. To provide a487
+more comprehensive, scale-invariant assessment of the models’ predictive accuracy, a relative error analysis was488
+conducted. While the Mean Absolute Percentage Error (MAPE) is a common metric, it is known to produce489
+extremely large and misleading values when the true value of the target variable is close to zero, which can occur490
+for the l/d ratio at certain angles of attack. Consequently, the Median Absolute Percentage Error (MdAPE) was491
+identified as a more robust and appropriate metric for this application, as it is not skewed by such outliers. The492
+calculated MdAPE values for the Polynomial Regression, Random Forest, and XGBoost models were 4.32%,493
+3.98%, and 3.10%, respectively. These results not only demonstrate the superior performance and robustness of494
+the XGBoost model compared to the other methods but also solidifies its suitability as a high-fidelity surrogate495
+for the subsequent genetic algorithm-based optimization.496
+A summary of the model comparison is presented in Table 4. Based on its superior predictive accuracy, the497
+XGBoost model was selected as the surrogate for all subsequent optimisation tasks in this study.498
+The high fidelity of the final XGBoost model is visually confirmed in Figure 8a, which shows the strong499
+correlation between the model’s predicted l/d values and the actual ground-truth values from the test set.500
+A potential concern when integrating a surrogate model into an optimization loop is the effect of prediction501
+errors, such as those visually suggested in Figure 8a, on the convergence of the genetic algorithm. To rigorously502
+investigate this, the model’s error distribution on the test set was quantitatively analyzed. The analysis confirms503
+13
+=== PAGE 14 ===
+Model Adjusted R 2 RMSE MAE MdAPE
+Polynomial Regression 0.9790 2.3624 1.369 4.32%
+Random Forest 0.9804 2.3427 1.3334 3.98%
+XGBoost 0.9880 1.8448 0.9844 3.10 %
+T able 4: Comparison of Surrogate Model Performance on the Test Set.
+−30 −15 0 15 30 45 60−30
+−15
+0
+15
+30
+45
+60
+Actual l/d
+Predicted l/d
+Model Predictions
+Perfect Prediction
+(a) Predicted vs Actual Values
+−20 −10 0 10 200
+500
+1,000
+1,500
+2,000
+2,500
+Prediction Error in l/d
+F requency
+(b) Error Distribution (Test Set)
+Figure 8: Predictive performance of the XGBoost model.
+that significant prediction errors are infrequent. A ”gross” error was defined as any prediction with an absolute504
+error greater than 3.5 l/d, and it was found that such instances account for only 4.82% of the entire test dataset.505
+Furthermore, as illustrated by the error distribution histogram in Figure 8b, the prediction errors are approx-506
+imately normally distributed and centered around zero. This lack of systematic bias is critical, as it demonstrates507
+the model is not consistently misleading the optimiser in a specific direction. Given that the genetic algorithm’s508
+population-based nature relies on the relative ranking of individuals for selection, it is inherently robust to such509
+random, non-systematic errors. While large prediction errors for a few individuals might slightly slow down the510
+convergence rate, they are unlikely to prevent the algorithm from identifying high-performance regions of the511
+search space. The model’s strong overall performance (R 2 = 0.988, MdAPE = 3.10%) ultimately ensures the512
+fitness landscape is a reliable guide for the evolutionary process, leading to the successful discovery of optimised513
+airfoil designs.514
+3.2. Optimisation Setup and Parameters515
+The following sections present the results of the airfoil optimisation performed using the multi-objective516
+genetic algorithm framework detailed previously. The specific parameters and settings for all optimisation runs,517
+which were held constant across all case studies, are summarised in Table 5. The overall computational workflow,518
+integrating the surrogate model with the evolutionary algorithm, is illustrated in the flowchart in Figure 9.519
+3.3. Airfoil Validation study520
+To ensure the fidelity of the methodology, the ML-GA predicted performance of airfoils generated by the521
+genetic algorithms was compared against numerical CFD results using a computational framework consistent522
+with that incorporated in the dataset. This is similar to the validation study conducted by [54] while obtaining523
+the dataset to ensure consistency and accuracy with the available literature data. Various airfoils were validated524
+to ensure that the framework can accurately design and optimise airfoils of diversely varying shapes, including525
+symmetric and cambered airfoils. Symmetric airfoils, while not implemented as primary lifting surfaces in UAVs,526
+find applications in control surfaces due to their linear moment characteristics and zero pitching moment at527
+0°AoA. The airfoils generated for the present validation study, along with their geometric CST coefficients, are528
+shown in Table 6 for reproducibility.529
+For these runs, the standard hybrid population initialisation was employed as defined in Section 2.6.2, and530
+the sole aerodynamic objective was the maximisation of the peak l/d ratio. For the symmetric case, instead of531
+allowing the GA framework to optimise the camber, it was manually constrained to 0 along the entire chord532
+length. For the moderately cambered case, GA was made to restrict the maximum camber to below 5%. For533
+the highly cambered case, the camber could vary anywhere between 7% and 13%. The generated airfoil profiles534
+14
+=== PAGE 15 ===
+Parameter V alue
+Core GA Parameters
+Population Size 300
+Max Generations (Safeguard) 300
+Evolutionary Operators
+Selection Method Constrained-Domination Tournament
+Crossover Type Blend Crossover (CX)
+Crossover Probability (Pcx) 0.75
+Crossover Parameter (α) 0.5
+Mutation Type Polynomial Bounded Mutation
+Per-Gene Mutation Prob. (indpb) 0.125 (adaptive to 0.5)
+Mutation Distribution Index (η) 30.0
+Termination Criterion
+Method Hypervolume Stagnation
+Stagnation Tolerance (τ) 0.001 (0.1%)
+Stagnation Generations (Gstagnation) 15
+T able 5: Genetic Algorithm Setup Parameters
+Airfoil Symmetric Moderate Camber High Camber
+CST 1 -0.235 -0.074 -0.091
+CST 2 -0.240 -0.024 0.127
+CST 3 -0.124 0.036 0.129
+CST 4 -0.116 0.355 0.370
+CST 5 0.235 0.226 0.232
+CST 6 0.240 0.297 0.515
+CST 7 0.124 0.298 0.406
+CST 8 0.116 0.393 0.425
+T able 6: Geometric CST parameters of the airfoils generated for the validation study.
+along with their aerodynamic efficiency polars obtained from both the ML-GA framework and CFD simulations535
+are shown comparatively in Figures 10 to 12.536
+The validation results indicate that the XGB predicted l/d values across the AoA range match extremely537
+well to the CFD-obtained values across the airfoil shapes developed by the Genetic Algorithm framework. The538
+discrepancy between the CFD and ML-predicted l/d lies consistently below 5%, showcasing the accuracy of the539
+ML-GA framework. As expected, the errors diverge slightly at the extreme AoA values, especially for the highly540
+cambered airfoil, due to more sporadic aerodynamic coefficient predictions in the dataset. These limitations541
+caused by the inability of the numerical method to accurately predict Cd in regions of detached flow, as well as542
+the possibly unsteady nature of the flow, were highlighted extensively in Agarwal et al. [54].543
+3.4. Baseline vs Optimised Airfoil Comparison544
+For concave and convex pressure recovery design methodologies, the Eppler 387 and Wortmann FX-63-137545
+airfoils would be used as the baselines from which the GA algorithm would begin the optimisation. For each546
+case, a tolerance of ±35% was given for the four geometric features, including the maximum thickness ( t/c),547
+the maximum camber, and their associated chord-wise locations, for the algorithm to arrive at an optimised548
+solution minima. The optimisation process for the Eppler 387 and Wortmann FX-63-137 converged after 57549
+and 61 generations, respectively, with termination determined by the hypervolume stagnation criterion. The550
+resulting geometric and CST parameters for the baseline and final optimised airfoils are presented in Table 7.551
+The optimised and baseline Eppler 387 airfoils are shown in Figure 13. The lower surface is significantly552
+modified, while the upper surface is modified to a lesser extent. The leading edge radius appears to reduce553
+slightly. The overall thickness of the airfoil is reduced with the maximum thickness both reducing by 30.7% to554
+6.3% of x/c and moving towards forward by 15.7% to 26.2% of x/c. Consequently, the airfoil attains a more555
+cambered shape with more asymmetry between the upper and lower surfaces. The maximum camber increases556
+by 26.6% to 4.8% of x/c. The location of maximum camber also moves forward by 6% to 42.1% of x/c. The557
+significant increase in camber indirectly indicates an improvement in the lift produced by the airfoil. Moreover,558
+15
+=== PAGE 16 ===
+Baseline 
+Airfoil
+Initialize 
+Population
+(
+Hybrid 
+Seeding 
++ 
+LHS
+)
+Airfoil 
+Dataset
+Data 
+Pre-processing 
+& 
+Cleaning
+Training 
+XGBoost 
+Surrogate 
+Model
+Validation 
+of 
+Surrogate 
+Model
+Featur es
+: 
+8 
+CST 
+Coeffs. 
++ 
+AoA
+Tar get
+: 
+l
+/
+d
+ 
+ratio
+Offline 
+Phase 
+- 
+Model 
+Training
+Fitness 
+Evaluation
+(
+l/d 
+Prediction
+)
+Termination 
+Criterion 
+Met? 
+(
+Hypervolume 
+Stagnation
+)
+Evolution 
+(
+Selection, 
+Crossover, 
+Mutation
+)
+No
+Extract 
+Final 
+Pareto 
+Front
+Select 
+Best 
+Compromise 
+Solution 
+(
+Utopian 
+Point 
+Method
+)
+Final 
+Optimized
+ 
+Airf
+oil
+Gener ation 
+Loop
+Yes
+Figure 9: The integrated ML-GA framework for airfoil optimisation. The offline phase involves training the
+XGBoost surrogate model, which is then used to perform rapid fitness evaluations within the online genetic
+algorithm loop.
+0 0.2 0.4 0.6 0.8 1−0.2
+−0.1
+0
+0.1
+0.2
+0.3
+x/c
+y/c
+(a) Airfoil profile
+−4 −2 0 2 4 6 8
+−20
+−10
+0
+10
+20
+30
+AoA (°)
+lift-to-drag ratio, l/d
+GA-ML
+CFD
+(b) Efficiency Polar
+Figure 10: Validation Case: Symmetric
+the reduction in thickness will reduce the form drag of the airfoil. The efficiency polar of both the benchmark559
+and optimised airfoils is illustrated in Figure 14.560
+The polar indicates a clear increase in l/d compared to the benchmark across the range of AoA. Specifically,561
+16
+=== PAGE 17 ===
+0 0.2 0.4 0.6 0.8 1−0.2
+−0.1
+0
+0.1
+0.2
+0.3
+x/c
+y/c
+(a) Airfoil profile
+−4 −2 0 2 4 6 8
+20
+30
+40
+50
+AoA (°)
+lift-to-drag ratio, l/d
+GA-ML
+CFD
+(b) Efficiency Polar
+Figure 11: Validation Case: Moderately Cambered
+0 0.2 0.4 0.6 0.8 1−0.2
+−0.1
+0
+0.1
+0.2
+0.3
+x/c
+y/c
+(a) Airfoil profile
+−4 −2 0 2 4 6 8
+20
+30
+40
+50
+AoA (°)
+lift-to-drag ratio, l/d
+GA-ML
+CFD
+(b) Efficiency Polar
+Figure 12: Validation Case: Highly Cambered
+Airfoil E387 (Original) Optimized FX-63-137 (Original) Optimized
+(t/c)max 9.1% 6.3% 13.7% 9.9%
+x(t/c)max 31.1% 26.2% 30.9% 21.5%
+Max. Camber 3.79% 4.8% 6.0% 7.65%
+Max. Camber (x/c) 44.8% 42.1% 53.3% 45.5%
+CST 1 -0.074 -0.044 -0.092 0.066
+CST 2 0.003 0.089 -0.044 0.105
+CST 3 -0.012 0.044 -0.015 0.138
+CST 4 0.047 0.179 0.331 0.399
+CST 5 0.153 0.163 0.269 0.246
+CST 6 0.271 0.235 0.339 0.396
+CST 7 0.19 0.191 0.321 0.193
+CST 8 0.155 0.178 0.364 0.368
+T able 7: Geometric and CST parameters of the original and optimised airfoils.
+there appears to be a profound increase at negative and moderate AoAs. Particularly, the optimised airfoil no562
+longer produces negative lift at α =−4°, unlike the baseline E387. The peak l/d (at α = 6°), is enhanced by563
+9.7% with a +4.2 rise. Overall, the mean and median rise in l/d across all AoA are +6.8 and +7.4, respectively.564
+This significant increment in performance over the baseline is not only observed at the peak AoA, where l/d is565
+maximum, but is distributed over the entire operating range of AoA.566
+The distribution of Cp around the airfoils at two different AoA is shown in Figure 14. Compared to the567
+baseline, which exhibited a mild concave pressure recovery, the optimised airfoil shows a more flat distribution568
+of CP on the upper surface, suggesting that a more gradual increase in pressure results in better aerodynamic569
+efficiency for the baseline airfoil and the corresponding conditions. The suction peak is a location on the upper570
+surface just after the leading edge where velocity is lowest, increasing the lift generated by the airfoil. The571
+17
+=== PAGE 18 ===
+0 0.2 0.4 0.6 0.8 1
+−0.1
+−5· 10−2
+0
+5· 10−2
+0.1
+0.15
+0.2
+x/c
+y/c
+Baseline
+Optimized
+Figure 13: Original (Eppler 387) and Optimised airfoil profiles.
+−4 −2 0 2 4 6 8−10
+0
+10
+20
+30
+40
+50
+60
+AoA (°)
+lift-to-drag ratio, l/d
+Baseline
+Optimized
+Figure 14: Original (Eppler 387) and Optimised airfoil efficiency polars.
+optimised airfoil has lowerCP at the suction peak, evident at α = 6°, which can explain the increase in l/d over572
+the baseline. Since the camber-line is raised upwards (increased), the low-pressure zone on the upper surface573
+reduces further while the high-pressure zone on the lower surface increases. As a result, across both AoA, the574
+pressure difference between the upper and lower surfaces is greater for the optimised airfoil, which is favourable575
+for improving the lift generated, which can explain the increment in l/d observed in Figure 14.576
+0 0.2 0.4 0.6 0.8 1−2
+−1
+0
+1
+x/c
+Cp
+Baseline
+Optimized
+(a) α = 0°
+0 0.2 0.4 0.6 0.8 1−3
+−2
+−1
+0
+1
+x/c
+Cp
+Baseline
+Optimized
+(b) α = 6°
+Figure 15: Original (Eppler 387) and Optimised airfoil pressure distributions.
+For the convex pressure recovery case, the profile of the optimised airfoil compared to the benchmark is577
+shown in Figure 16. While the upper surface is modified slightly near the mid-section of the airfoil, the lower578
+surface is heavily optimised. The genetic algorithm appears to reduce thickness considerably, increasing the579
+18
+=== PAGE 19 ===
+overall camber. The leading edge radius appears to decrease slightly. The maximum thickness is reduced by580
+27.7%, whose location moves forward towards the leading edge by 30.4% to 21.5% ofx/c. The maximum camber581
+is increased by 21.6% and its location moves forward by 14.6% to 45.5% of x/c. The efficiency polar of both582
+the benchmark and optimised airfoils is illustrated in Figure 17.583
+0 0.2 0.4 0.6 0.8 1
+−0.1
+−5· 10−2
+0
+5· 10−2
+0.1
+0.15
+0.2
+x/c
+y/c
+Baseline
+Optimized
+Figure 16: Original (FX-63-137) and Optimized airfoil profiles.
+The polar indicates a notable enhancement in l/d compared to the baseline FX-63-137 airfoil across the584
+range of AoA, particularly at moderate and high AoA. The peak l/d (at α = 4°), is enhanced by 14.1% with a585
++6.1 rise. Overall, the average and median rise in % l/d across all AoA is 13.7% and 13.4%, while the mean586
+and median rise in l/d are +4.9 and +5.1 respectively. At such a low Reynolds number, this magnitude of587
+performance improvement is significant across all UAV applications. Moreover, the increment in performance588
+is observed both at the peak AoA, where l/d is maximum and at the other off-design AoAs, demonstrating the589
+advantages of using multiple fitness functions (peak l/d and CPG).590
+−4 −2 0 2 4 6 815
+20
+25
+30
+35
+40
+45
+50
+55
+AoA (°)
+lift-to-drag ratio, l/d
+Baseline
+Optimized
+Figure 17: Original (FX-63-137) and Optimized airfoil efficiency polars.
+The distribution of Cp around the airfoils at two different AoA is shown in Figure 18. Interestingly, the591
+airfoil optimised from the baseline FX-63-137 airfoil, with a conventionally convex pressure recovery, is observed592
+to have a characteristically concave pressure recovery on the upper surface. The sharp increase in CP on the593
+upper surface with concave curvature, after a noticeable delay in the recovery till approximately 20% x/c, is594
+evident at α = 6°.595
+The variations in thickness and camber between the optimised airfoils and their respective baseline config-596
+urations are illustrated in Figure 19. A consistent trend in the optimised designs appears to be a noticeable597
+reduction in the thickness profiles of the baselines along with an overall increase in the camber distribution.598
+Theoretically, these geometric modifications are expected to decrease the form drag and increase the lift gen-599
+erated by the airfoil, leading to an increase in l/d as observed in the respective polars. Notably, the genetic600
+algorithm appears to consistently shift the locations of both maximum thickness and maximum camber forward601
+(towards the leading edge) during the optimisation process for l/d enhancement.602
+The results demonstrate that the proposed GA–ML framework is capable of generating aerodynamically603
+efficient airfoils from scratch, as shown in Section 3.3, as well as optimising the performance of a broad range604
+of existing airfoils through geometric modifications. These optimisation capabilities can be extended to any605
+19
+=== PAGE 20 ===
+0 0.2 0.4 0.6 0.8 1
+−2
+−1
+0
+1
+x/c
+Cp
+Baseline
+Optimized
+(a) α = 0°
+0 0.2 0.4 0.6 0.8 1
+−2
+−1
+0
+1
+x/c
+Cp
+Baseline
+Optimized
+(b) α = 6°
+Figure 18: Original (FX-63-137) and Optimized airfoil pressure distributions.
+0 0.2 0.4 0.6 0.8 10
+0.05
+0.1
+0.15
+0.2
+x/c
+y/c
+Thickness (Baseline)
+Thickness (Optimized)
+Camber (Baseline)
+Camber (Optimized)
+(a) E387 and optimized
+0 0.2 0.4 0.6 0.8 10
+0.05
+0.1
+0.15
+0.2
+x/c
+y/c
+(b) FX-63-137 and optimized
+Figure 19: Variation of thickness and camber of the baseline and optimised airfoils.
+airfoil within the original dataset. The control that can be achieved with respect to the geometric thickness and606
+camber parameters highlights the flexibility and versatility of the framework for diverse aerodynamic design607
+applications.608
+3.5. Model Interpretability and Geometric Sensitivity Analysis609
+While the previous section demonstrated the aerodynamic improvements achieved through the optimization,610
+it is also valuable to understand the underlying geometric features of the airfoils that most strongly influence611
+aerodynamic performance. To this end, an interpretability analysis was performed on the trained XGBoost612
+surrogate model using Sobol indices to quantify the contribution of each of the 8 CST coefficient to the predicted613
+l/d.614
+For an 8 coefficient CST parametrization scheme, CST coefficients 1-4 control the lower surface while CST615
+5-8 modify the upper surface of the airfoil. CST 1 and 5 control the shape of the airfoil close to the leading616
+while CST 5 and 8 control the shape near the trailing edge. The remaining coefficients [CST 3,4,6,7] primarily617
+control the thickness and camber distributions from approximately 20% to 80% of the chord location.618
+3.6. GA Convergence and Optimisation Behaviour619
+The following section addresses the convergence behaviour, reliability, and generalizability of the evolutionary620
+algorithm. To examine whether the process consistently converges to a global optimum and to quantify the621
+benefit of the hybrid initialisation strategy, a comparative study was conducted where the Gottingen GOE 233622
+airfoil was used as the baseline for two distinct optimisation runs. The first run was initiated with a randomly623
+generated population (unseeded), while the second employed the hybrid initialisation method (seeded) described624
+in Section 2.6.2. For both runs, the geometric search was constrained to within a ±20% tolerance of the GOE625
+233’s key geometric features, and the aerodynamic objective was to maximise both the Peak l/d and the CPG.626
+The evolution of these two fitness functions is presented in figures 20a and 20b respectively. The impact of627
+seeding is immediately apparent. The seeded run begins with a significantly higher fitness and exhibits a rapid,628
+monotonic increase in performance, reaching convergence in just 47 generations. In contrast, the unseeded run629
+20
+=== PAGE 21 ===
+begins with a lower-performing, random population and displays a much longer ”learning” phase, requiring 114630
+generations to converge. Crucially, both runs ultimately converge to a near-identical Peak l/d value (within631
+0.2% variation), confirming the algorithm’s robustness in locating the global optimum, while highlighting the632
+significant efficiency gains afforded by the seeding strategy. Incidentally, it is observed that an identical airfoil633
+was obtained from the two differently seeded processes, suggesting that the optimisation process converges634
+towards the same minima irrespective of the airfoil initialization, demonstrating the ability of the GA to find635
+the global minimum. The optimised airfoil features a peak l/d of 49.84 at 4 °angle of attack.636
+0 20 40 60 80 10025
+30
+35
+40
+45
+50
+55
+Generation
+(l/d)max
+Unseeded
+Seeded
+(a) Peakl/d
+0 20 40 60 80 100
+0
+10
+20
+30
+40
+50
+60
+Generation
+CPG
+Unseeded
+Seeded
+(b) Cumulative Performance Gain (CPG)
+Figure 20: Comparison of fitness evolution for the two primary aerodynamic objectives using seeded versus
+unseeded initialisation strategies for the optimisation of the GOE 233 airfoil.
+The variation in CPG also shows that while cumulative improvements in the l/d for the optimised design637
+can be observed at as little as the 10 th generation for the seeded run, the unseeded optimisation takes at least638
+40 generations before noticeable cumulative performance improvements are observed over the baseline.639
+The geometric evolution of the airfoil profiles, for the unseeded and seeded airfoils, shown in figures 21640
+and 22 respectively, provides a visual confirmation of this behaviour. The unseeded run begins with a simple,641
+arbitrary shape and gradually modifies both the upper and lower surfaces over many generations. Conversely,642
+the seeded run’s best initial candidate is a highly cambered airfoil selected from the dataset. This advantageous643
+starting point allows the algorithm to discover the near-optimal geometry extremely early, with the profile from644
+generation 15 already bearing a strong resemblance to the final converged solution.645
+0 0.2 0.4 0.6 0.8 1
+−5· 10−2
+0
+5· 10−2
+0.1
+0.15
+x/c
+y/c
+Original
+0th Gen
+5th Gen
+15th Gen
+36th Gen
+114th Gen
+Figure 21: Evolution of Airfoil Geometry with Random Initialization (Unseeded) for the optimisation of the
+GOE 233 airfoil.
+The underlying population dynamics shown in figure 23 provide further insight into the difference between646
+the two initialization approaches. The evolution of population diversity, measured by the mean gene standard647
+deviation (σavg), is shown in figure 23a. Both runs start with high diversity that decreases as the population648
+converges on optimal designs. The constraint satisfaction behaviour, represented by the sum of average con-649
+straint violation, or ∑Ψavg, shown in figure 23b, further highlights the benefit of seeding. The seeded run,650
+starting with a population of valid airfoils, drives∑Ψavg to a negligible level (< 10−3) in under 10 generations.651
+The unseeded run takes more than twice as long to achieve the same level of geometric feasibility. This analysis652
+21
+=== PAGE 22 ===
+0 0.2 0.4 0.6 0.8 1
+−5· 10−2
+0
+5· 10−2
+0.1
+0.15
+x/c
+y/c
+Original
+0th Gen
+5th Gen
+15th Gen
+47th Gen
+Figure 22: Evolution of Airfoil Geometry with Hybrid Initialization (Seeded) for the optimisation of the GOE
+233 airfoil.
+confirms that the hybrid initialisation method not only speeds up performance optimisation but also accelerates653
+the satisfaction of complex geometric constraints.654
+0 20 40 60 80 100
+0
+0.02
+0.04
+0.06
+0.08
+0.1
+0.12
+0.14
+Generation
+σavg
+Unseeded
+Seeded
+(a) Population diversity
+0 5 10 15 20 25
+10−3
+10−2
+10−1
+Generation
+∑
+Ψavg
+Unseeded
+Seeded
+(b) Geometric Feasibility
+Figure 23: Evolution of population dynamics and constraint satisfaction for seeded versus unseeded runs for
+the optimisation of the GOE 233 airfoil.
+3.7. Inverse Airfoil Design Demonstration655
+In addition to direct and forward airfoil designs, where a particular airfoil can be optimization depend-656
+ing upon the provided geometric and aerodynamic constraints, as demonstrated in the previous sections, the657
+developed GA-ML framework can also be repurposed for inverse airfoil design, where the target aerodynamic658
+performance (e.g. a desired l/d) is specified, and the framework identifies a corresponding airfoil geometry. This659
+section briefly highlights the bidirectional capability of the proposed approach and its potential for iterative660
+inverse airfoil design applications as well.661
+3.8. Computational Cost Comparison662
+To assess the practical advantages of the proposed methodology, a computational cost comparison was663
+performed between the ML–GA framework and a conventional GA–CFD approach, where each fitness evaluation664
+is carried out through a full CFD simulation. The benchmarking was conducted on a system equipped with an665
+NVIDIA GeForce RTX 3080 GPU and an AMD Ryzen 7 5800X CPU, with the results summarised in Table 8.666
+A single CFD evaluation, performed using the methodology described in Section 2.4, required an average667
+of 12 minutes to achieve convergence ( ≈2000 iterations). In contrast, the trained XGBoost surrogate model668
+predicted the same aerodynamic performance metric in approximately 2 milliseconds, a difference of several669
+orders of magnitude.670
+This disparity in evaluation time translates into drastic savings for the full optimisation process. A complete671
+75-generation ML–GA run, involving around 22,500 evaluations at each angle of attach with a population size672
+of 300, was completed in 9 minutes and 39 seconds. In comparison, executing the same optimisation with direct673
+22
+=== PAGE 23 ===
+Method Computational Time
+Single, independent CFD simulation (Average) 12 minutes
+Single, independent surrogate prediction (Average) ∼ 2ms
+Full ML-GA optimisation Run (75 Gens) ∼ 9 minutes 39 seconds
+Full CFD-GA run (Estimated, 75 Gens) ∼2437.5 Days
+T able 8: Comparison of computational costs between GA-ML and GA-CFD runs.
+CFD evaluations, at all angles of attack, would require an estimated 2437.5 days of continuous computation,674
+which would be completely unfeasible.675
+These results clearly demonstrate that the surrogate-assisted approach not only maintains design fidelity676
+but also reduces optimisation runtime from months to minutes, making it an exceptionally scalable and com-677
+putationally viable solution for high-fidelity aerodynamic design.678
+3.9. Limitations of the framework679
+The dataset employed in this study to develop the XGBoost-based surrogate computes aerodynamic coeffi-680
+cients under the assumption of fully turbulent flow, as governed by the Spalart–Allmaras turbulence model. In681
+the absence of transition modelling, which predicts the onset of the laminar-to-turbulent flow transition over the682
+airfoil surface, low Reynolds number phenomena such as the laminar separation bubbles cannot be considered.683
+As a result, the present framework is best suited for preliminary airfoil design applications, where the emphasis684
+lies on rapid performance estimation and optimisation rather than the modelling of complex flow physics.685
+Furthermore, as a data-driven framework, the optimisation is fundamentally constrained by the capabilities686
+of the machine learning component. The process is entirely dependent on the predictive accuracy of the XGBoost687
+surrogate model; any errors or uncertainties in its predictions will propagate into the optimisation, potentially688
+guiding the GA toward a ”false” optimum that exists only within the model’s approximation of reality. This689
+predictive capability is, in turn, limited by the scope of the initial training data. While the dataset is diverse,690
+the GA’s ability to discover a true global optimum is constrained to the design space implicitly defined by the691
+training airfoils. Radically novel designs that lie far outside this initial design space may not be accurately692
+evaluated by the surrogate, making them difficult for the GA to discover.693
+Since GAs do not rely on gradient-based optimisation, they are particularly well-suited for efficiently explor-694
+ing large design spaces to identify globally optimal solutions. However, a known limitation of GAs lies in the695
+latter stages of convergence, where the refinement of the optimal solution tends to stagnate. This characteristic696
+is evident in the evolution of the fitness function across generations (Figure 20), particularly in the unseeded697
+case. The peak l/d exhibits a sharp rise in the early generations, surpassing a value of 45 within the first 10698
+generations. This suggests that the corresponding candidate airfoil is already geometrically close and similar to699
+the eventual optimised configuration. Thereafter, the fitness function displays a plateau-like behaviour with a700
+diminishing rate of improvement, indicating the GA’s limited capability in fine-tuning the near-optimal solution.701
+A similar observation was reported by Vicini and Quagliarella [41].702
+To address this, future work can incorporate hybrid optimisation frameworks that combine the global search703
+capabilities of GAs with the local refinement abilities of methods such as Variational Autoencoders (VAEs) or704
+Generative Adversarial Networks (GANs). These approaches can enhance convergence toward smoother and705
+more precisely optimised geometries. Nevertheless, for the present study, which is focused on providing a fast706
+and flexible framework for preliminary airfoil design and optimisation, the GA-generated solutions offer more707
+than sufficient performance, balancing computational efficiency and accuracy.708
+4. Conclusions709
+This study presents a novel, end-to-end ML-assisted genetic algorithm (ML–GA) hybrid framework for the710
+preliminary design and optimization of low-Reynolds-number airfoils, with a targeted emphasis on small UAV711
+applications. Unlike many previous efforts that focused on a limited number of airfoils, a narrow AoA range, or712
+wind-turbine-specific configurations, the proposed methodology focusses on UAVs, which operate over a much713
+broader AoA envelope due to varying flight conditions. The framework aims to improve the lift-to-drag ratio714
+(l/d) across the operational AoA range (−4°<α< 8°), encompassing both on-design and off-design conditions715
+at a Reynolds number of 10 5.716
+A key distinguishing feature of this work is the use of a large, public-domain dataset comprising nearly 3000717
+airfoils, allowing the ML surrogate to capture a broad aerodynamic design space and generalize effectively across718
+diverse geometries. This comprehensive dataset enables a much more extensive exploration of potential designs719
+than prior approaches. Using the Class-Shape Transformation (CST) method for airfoil parameterisation,720
+several ML models were trained to predictl/d based on airfoil geometry and AoA. The best-performing XGBoost721
+surrogate model, which was validated thoroughly against CFD predictions, was integrated into a multi-objective722
+GA. This GA was distinguished by its use of a hybrid initialisation strategy to accelerate convergence, a723
+23
+=== PAGE 24 ===
+constrained-domination selector to ensure geometric feasibility, and a hypervolume-based stagnation criterion724
+for efficient termination. The result is a powerful, data-driven tool that reliably generates high-performance725
+airfoils for UAV applications.726
+The results demonstrate substantial aerodynamic performance gains. Compared to widely used baseline727
+airfoils, including the Eppler 387 and Wortmann FX-63-137, the optimized designs achieved peak L/D improve-728
+ments of +6.8 and +4.9, respectively, which is significant at such low Reynolds numbers, along with consistent729
+performance gains observed across the range of AoA. The convergence study confirmed the efficacy of the hy-730
+brid initialisation strategy revealing that seeding the initial population significantly accelerated convergence731
+by reducing the number of generations required by over 50%. This was done without compromising on the732
+quality of the final solution as the algorithm consistently identified a near-identical global optimum regardless733
+of the initialization method. Moreover, benchmarking showed that the surrogate-assisted optimization reduced734
+computational cost by more than five orders of magnitude compared to a conventional GA–CFD approach to735
+evaluate the fitness function, transforming a process that would otherwise take several months to mere minutes.736
+This dramatic reduction in computational cost makes the framework practical for iterative design workflows737
+and preliminary design optimization.738
+Beyond performance metrics, the framework uncovered consistent geometric design trends, including reduced739
+thickness, increased camber and the progression of the maximum thickness and camber locations forward, that740
+provide valuable physical insight into aerodynamic mechanisms at low Reynolds numbers and offer potential741
+guidelines for future UAV airfoil design.742
+Finally, the framework is lightweight, scalable, and easily adaptable. It supports flexible constraint defini-743
+tions its modular yet deployable structure, combined with extensive validation, benchmarking, and demonstrated744
+generality, ensures that the methodology is not merely a conceptual integration of existing tools but a prac-745
+tical, ready-to-use design solution. The proposed methodology provides a rapid, robust and efficient tool for746
+early-stage UAV design and can be extended in future work to include transition-sensitive models, unsteady747
+effects, or 3D aerodynamic optimisation. This framework paves the way for more intelligent, data-driven design748
+practices in modern aerodynamics.749
+750
+Credit authorship contribution statement751
+752
+Bharath Udupa: Writing - Original Draft Preparation, Writing - Review & Editing, Methodology,753
+Software, Formal Analysis, Visualization. V edant Vijaykrishnan: Writing - Original Draft Preparation,754
+Writing - Review & Editing, Methodology, Investigation, Visualization, Validation. Manikandan Muruga-755
+iah Conceptualization, Writing - Original Draft Preparation, Writing - Review & Editing, Supervision.756
+757
+Declaration of competing interest758
+759
+All authors declare no conflict of interest exists.760
+761
+Acknowledgements762
+763
+We extend our gratitude to the Manipal Institute of Technology, a part of the Manipal Academy of764
+Higher Education, an Institution of Eminence, for their support and facilitation in the authors’ pursuit of765
+knowledge and dissemination of scientific insights. We authors also would like to thank Kanak Agarwal and766
+Dyutit Mohanty, undergraduate students, Department of Aeronautical and Automobile Engineering, Manipal767
+Institute of Technology, for extending their support in developing the CST framework and performing the CFD768
+analysis using OpenFOAM. -769
+770
+Data A vailability771
+772
+Some or all data, models, or codes that support the findings of this study are available from the corre-773
+sponding author (Manikandan M.) upon reasonable request.774
+References775
+[1] T. Rajkumar, J. E. Bardina, Prediction of aerodynamic coefficients using neural networks for sparse data., in: Flairs, 2002,776
+pp. 242–246.777
+[2] R. Thirumalainambi, J. Bardina, Training data requirement for a neural network to predict aerodynamic coefficients, in:778
+Independent component analyses, wavelets, and neural networks, Vol. 5102, SPIE, 2003, pp. 92–103.779
+[3] S. Crippa, Application of novel hybrid mesh generation methodologies for improved unstructured cfd simulations, in: 28th780
+AIAA Applied Aerodynamics Conference, 2010, p. 4672.781
+[4] S. Crippa, Improvement of unstructured computational fluid dynamics simulations through novel mesh generation methodolo-782
+gies, Journal of Aircraft 48 (3) (2011) 1036–1044.783
+[5] D. J. Mavriplis, Progress in cfd discretizations, algorithms and solvers for aerodynamic flows, in: AIAA Aviation 2019 Forum,784
+2019, p. 2944.785
+[6] S. Soukov, Methods for improving and evaluating the performance of unstructured cfd algorithms, Mathematical Models and786
+Computer Simulations 15 (4) (2023) 717–724.787
+24
+=== PAGE 25 ===
+[7] R. Dupuis, J.-C. Jouhaud, P. Sagaut, Surrogate modeling of aerodynamic simulations for multiple operating conditions using788
+machine learning, AIAA Journal 56 (9) (2018) 3622–3635.789
+[8] X. Yan, J. Zhu, M. Kuang, X. Wang, Aerodynamic shape optimization using a novel optimizer based on machine learning790
+techniques, Aerospace Science and Technology 86 (2019) 826–835.791
+[9] G. Vijayakumar, S. Yellapantula, E. Branlard, S. Ananthan, Enhancement of unsteady and 3d aerodynamics models using792
+machine learning, in: Journal of Physics: Conference Series, Vol. 1452, IOP Publishing, 2020, p. 012065.793
+[10] E. Saetta, R. Tognaccini, G. Iaccarino, Machine learning to predict aerodynamic stall, International Journal of Computational794
+Fluid Dynamics 36 (7) (2022) 641–654.795
+[11] Z.-Q. Zhang, P.-J. Li, Q.-K. Li, X. Dong, X.-G. Lu, Y.-F. Zhang, Dynamic machine learning global optimization algorithm796
+and its application to aerodynamics, Journal of Propulsion and Power 39 (4) (2023) 524–539.797
+[12] C. Sabater, P. St¨ urmer, P. Bekemeyer, Fast predictions of aircraft aerodynamics using deep-learning techniques, AIAA Journal798
+60 (9) (2022) 5249–5261.799
+[13] B.-W. Zan, Z.-H. Han, C.-Z. Xu, M.-Q. Liu, W.-Z. Wang, High-dimensional aerodynamic data modeling using a machine800
+learning method based on a convolutional neural network, Advances in Aerodynamics 4 (1) (2022) 39.801
+[14] E. Andr´ es-P´ erez, C. Paulete-Peri´ a˜ nez, On the application of surrogate regression models for aerodynamic coefficient prediction,802
+Complex & Intelligent Systems 7 (4) (2021) 1991–2021.803
+[15] S. Yetkin, S. Abuhanieh, S. Yigit, Investigation on the abilities of different artificial intelligence methods to predict the804
+aerodynamic coefficients, Expert Systems with Applications 237 (2024) 121324.805
+[16] A. M. Elshewey, M. A. Aziz, O. A. Gaheen, M. S. Sawah, A. Abd ELhamid, A. M. Osman, Prediction of aerodynamic806
+coefficients based on machine learning models, Modeling Earth Systems and Environment 11 (3) (2025) 184.807
+[17] H. Sobieczky, Parametric airfoils and wings, in: Recent development of aerodynamic design methodologies: inverse design and808
+optimization, Springer, 1999, pp. 71–87.809
+[18] B. M. Kulfan, Universal parametric geometry representation method, Journal of aircraft 45 (1) (2008) 142–158.810
+[19] T. Zhang, W. Huang, Z. Wang, L. Yan, A study of airfoil parameterization, modeling, and optimization based on the compu-811
+tational fluid dynamics method, Journal of Zhejiang University-SCIENCE A (Applied Physics & Engineering) 17 (8) (2016)812
+632–645.813
+[20] R.-L. Liu, Y. Hua, Z.-F. Zhou, Y. Li, W.-T. Wu, N. Aubry, Prediction and optimization of airfoil aerodynamic performance814
+using deep neural network coupled bayesian method, Physics of Fluids 34 (11) (2022).815
+[21] A. C. ¨Ozg¨ oren, D. A. Acar, R. Kamrak, G. M. Eri¸ s, Y.¨Ozdemir, N. S. Uzol, O. Uzol, Machine learning based predictions of816
+airfoil aerodynamic coefficients for reynolds number extrapolations, in: Journal of Physics: Conference Series, Vol. 2767, IOP817
+Publishing, 2024, p. 022049.818
+[22] T. P. Dussauge, W. J. Sung, O. J. Pinon Fischer, D. N. Mavris, A reinforcement learning approach to airfoil shape optimization,819
+Scientific Reports 13 (1) (2023) 9753.820
+[23] P. Scavella, G. Paolillo, C. Greco, Deep reinforcement learning-based airfoil design and optimization: An aerodynamic analysis,821
+Aerospace Science and Technology 167 (2025) 110638.822
+[24] J. Li, X. Du, J. R. Martins, Machine learning in aerodynamic shape optimization, Progress in Aerospace Sciences 134 (2022)823
+100849.824
+[25] M. Hasan, S. Redonnet, D. Zhongmin, Aerodynamic optimization of aircraft wings using machine learning, Advances in825
+Engineering Software 200 (2025) 103801.826
+[26] M. Abdel-Basset, R. Mohamed, R. K. Chakrabortty, M. J. Ryan, Iega: an improved elitism-based genetic algorithm for task827
+scheduling problem in fog computing, International Journal of Intelligent Systems 36 (9) (2021) 4592–4631.828
+[27] M. A. El-Shorbagy, H. A. Omar, T. Fetouh, Hybridization of manta-ray foraging optimization algorithm with pseudo829
+parameter-based genetic algorithm for dealing optimization problems and unit commitment problem, Mathematics 10 (13)830
+(2022) 2179.831
+[28] B. Huang, C. Cui, X. Yang, J. Sun, L. Wang, Multi-objective aerodynamic optimization of impulse turbine using surrogate-832
+based modeling and genetic algorithms, Journal of Fluids Engineering (2025) 1–15.833
+[29] R. Cardamone, R. Broglia, F. Papi, F. Rispoli, A. Corsini, A. Bianchini, A. Castorrini, Aerodynamic design of wind turbine834
+blades using multi-fidelity analysis and surrogate models, International Journal of Turbomachinery, Propulsion and Power835
+10 (3) (2025) 16.836
+[30] A. Aprovitola, L. Iuspa, G. Pezzella, A. Viviani, Aerodynamic optimization of airfoils shape for atmospheric flight on mars837
+planet, Acta Astronautica 212 (2023) 580–594.838
+[31] M. J. Kim, H. G. Hwang, J. H. Lee, J. Kim, J. Park, G. Song, Aerodynamic design optimization for a canopy based on839
+response surface methodology and a multi-objective genetic algorithm, Journal of Mechanical Science and Technology 36 (9)840
+(2022) 4509–4522.841
+[32] Y. Ma, C. Chen, T. Fan, H. Lu, J. Fang, An innovative aerodynamic design methodology of wind turbine blade models for842
+wind tunnel real-time hybrid tests based on genetic algorithm, Ocean Engineering 257 (2022) 111724.843
+[33] A. Shahrokhi, A. Jahangirian, Airfoil shape parameterization for optimum navier–stokes design with genetic algorithm,844
+Aerospace science and technology 11 (6) (2007) 443–450.845
+[34] A. Shirvani, M. Nili-Ahmadabadi, M. Y. Ha, A deep learning–genetic algorithm approach for aerodynamic inverse design via846
+optimization of pressure distribution, Computer Methods in Applied Mechanics and Engineering 429 (2024) 117187.847
+[35] D. Fa´ ılde, J. D. Viqueira, M. Mussa Juane, A. G´ omez, Using differential evolution to avoid local minima in variational quantum848
+algorithms, Scientific Reports 13 (1) (2023) 16230.849
+[36] N. Bizzarrini, F. Grasso, D. P. Coiro, et al., Genetic algorithms in wind turbine airfoil design, EWEA, EWEC2011, Bruxelles,850
+Belgium 14 (2011).851
+[37] X. Chen, R. K. Agarwal, Optimization of wind turbine blade airfoils using a multi-objective genetic algorithm, Journal of852
+Aircraft 50 (2) (2013) 519–527.853
+[38] K. R. Ram, S. Lal, M. Rafiuddin Ahmed, Low reynolds number airfoil optimization for wind turbine applications using genetic854
+algorithm, Journal of Renewable and Sustainable Energy 5 (5) (2013).855
+[39] I. Haryanto, T. S. Utomo, N. Sinaga, C. A. Rosalia, A. P. Putra, Optimization of maximum lift to drag ratio on airfoil design856
+based on artificial neural network utilizing genetic algorithm, Applied Mechanics and Materials 493 (2014) 123–128.857
+[40] A. Saleem, M.-H. Kim, Aerodynamic performance optimization of an airfoil-based airborne wind turbine using genetic algo-858
+rithm, Energy 203 (2020) 117841.859
+[41] A. Vicini, D. Quagliarella, Inverse and direct airfoil design using a multiobjective genetic algorithm, AIAA journal 35 (9)860
+(1997) 1499–1505.861
+[42] B. R. Jones, W. A. Crossley, A. S. Lyrintzis, Aerodynamic and aeroacoustic optimization of rotorcraft airfoils via a parallel862
+genetic algorithm, Journal of aircraft 37 (6) (2000) 1088–1096.863
+[43] A. Jahangirian, A. Shahrokhi, Aerodynamic shape optimization using efficient evolutionary algorithms and unstructured cfd864
+solver, Computers & Fluids 46 (1) (2011) 270–276.865
+[44] A. Bakar, K. Li, H. Liu, Z. Xu, M. Alessandrini, D. Wen, Multi-objective optimization of low reynolds number airfoil using866
+25
+=== PAGE 26 ===
+convolutional neural network and non-dominated sorting genetic algorithm, Aerospace 9 (1) (2022) 35.867
+[45] M.-Y. Wu, X.-Y. Yuan, Z.-H. Chen, W.-T. Wu, Y. Hua, N. Aubry, Airfoil shape optimization using genetic algorithm coupled868
+deep neural networks, Physics of Fluids 35 (8) (2023).869
+[46] G. Cai, J. Dias, L. Seneviratne, A survey of small-scale unmanned aerial vehicles: Recent advances and future development870
+trends, Unmanned Systems 02 (02) (2014) 175–199.871
+[47] D. Floreano, R. J. Wood, Science, technology and the future of small autonomous drones, nature 521 (7553) (2015) 460–466.872
+[48] E. Laitone, Wind tunnel tests of wings at reynolds numbers below 70 000, Experiments in fluids 23 (5) (1997) 405–409.873
+[49] Y. Liu, P. Li, K. Jiang, Comparative assessment of transitional turbulence models for airfoil aerodynamics in the low reynolds874
+number range, Journal of Wind Engineering and Industrial Aerodynamics 217 (2021) 104726.875
+[50] V. Somashekar, I. Selwynraj, Aerodynamic study of low reynolds number airfoil and mini-unmanned aerial vehicle in simulated876
+rain environment, Aircraft Engineering and Aerospace Technology 94 (10) (2022) 1748–1758.877
+[51] M. S. Selig, J. J. Guglielmo, A. P. Broeren, P. Giguere, Summary of Low-Speed Airfoil Data: Volume 1, SOARTECH878
+publications, 1995.879
+[52] Y. Yao, D. Ma, L. Zhang, X. Yang, Y. Yu, Aerodynamic optimization and analysis of low reynolds number propeller with880
+gurney flap for ultra-high-altitude unmanned aerial vehicle, Applied Sciences 12 (6) (2022) 3195.881
+[53] J. Li, M. Zhang, C. M. J. Tay, N. Liu, Y. Cui, S. C. Chew, B. C. Khoo, Low-reynolds-number airfoil design optimization using882
+deep-learning-based tailored airfoil modes, Aerospace Science and Technology 121 (2022) 107309.883
+[54] K. Agarwal, V. Vijaykrishnan, D. Mohanty, M. Murugaiah, A comprehensive dataset of the aerodynamic and geometric884
+coefficients of airfoils in the public domain, Data 9 (5) (2024) 64.885
+[55] Selig, M., https://m-selig.ae.illinois.edu/ads/coord_database.html, [Online; Accessed 21-April-2025].886
+[56] Airfoil Tools, http://airfoiltools.com/, [Online; Accessed 21-April-2025].887
+[57] J. Winslow, H. Otsuka, B. Govindarajan, I. Chopra, Basic understanding of airfoil characteristics at low reynolds numbers888
+(10 4–10 5), Journal of aircraft 55 (3) (2018) 1050–1061.889
+[58] W. Shyy, F. Klevebring, M. Nilsson, J. Sloan, B. Carroll, C. Fuentes, Rigid and flexible low reynolds number airfoils, Journal890
+of Aircraft 36 (3) (1999) 523–529.891
+[59] M. Okamoto, K. Yasuda, A. Azuma, Aerodynamic characteristics of the wings and body of a dragonfly, Journal of experimental892
+biology 199 (2) (1996) 281–294.893
+[60] S. Sunada, T. Yasuda, K. Yasuda, K. Kawachi, Comparison of wing characteristics at an ultralow reynolds number, Journal894
+of aircraft 39 (2) (2002) 331–338.895
+[61] W. Shyy, Y. Lian, J. Tang, D. Viieru, H. Liu, Aerodynamics of low Reynolds number flyers, 2008.896
+[62] I. H. Abbott, A. E. Von Doenhoff, Theory of wing sections: including a summary of airfoil data, Courier Corporation, 2012.897
+[63] T. J. Mueller, J. D. DeLaurier, Aerodynamics of small vehicles, Annual review of fluid mechanics 35 (1) (2003) 89–111.898
+[64] M. S. Selig, A. Gopalarathnam, P. Giguere, C. Lyon, Systematic airfoil design studies at low reynolds numbers., Progress in899
+Astronautics and Aeronautics 195 (2001) 143–167.900
+[65] M. Selig, Low reynolds number airfoil design lecture notes, VKI Lecture Series, November (2003) 24–28.901
+[66] M. S. Selig, J. J. Guglielmo, High-lift low reynolds number airfoil design, Journal of aircraft 34 (1) (1997) 72–79.902
+[67] B. Kulfan, J. Bussoletti, ” fundamental” parameteric geometry representations for aircraft component shapes, in: 11th903
+AIAA/ISSMO multidisciplinary analysis and optimization conference, 2006, p. 6948.904
+[68] A. A. de Paula, The airfoil thickness effects on wavy leading edge phenomena at low reynolds number regime. (2016).905
+[69] D. A. Masters, N. J. Taylor, T. Rendall, C. B. Allen, D. J. Poole, Geometric comparison of aerofoil shape parameterization906
+methods, AIAA journal 55 (5) (2017) 1575–1589.907
+[70] Pramudita Satria Palar, https://pramsatriapalar.wordpress.com/2017/02/24/how-to-fit-your-airfoil-with-cst-parameters/ ,908
+[Online; Accessed 16-April-2025].909
+[71] R. Sapra, Using r2 with caution, Current Medicine Research and Practice 4 (3) (2014) 130–134.910
+[72] T. O. Hodson, Root mean square error (rmse) or mean absolute error (mae): When to use them or not, Geoscientific Model911
+Development Discussions 2022 (2022) 1–10.912
+[73] C. J. Willmott, K. Matsuura, Advantages of the mean absolute error (mae) over the root mean square error (rmse) in assessing913
+average model performance, Climate research 30 (1) (2005) 79–82.914
+[74] D. S. K. Karunasingha, Root mean square error or mean absolute error? use their ratio as well, Information Sciences 585915
+(2022) 609–629.916
+[75] T. Chai, R. R. Draxler, Root mean square error (rmse) or mean absolute error (mae)?–arguments against avoiding rmse in917
+the literature, Geoscientific model development 7 (3) (2014) 1247–1250.918
+[76] E. Ostertagov´ a, Modelling using polynomial regression, Procedia engineering 48 (2012) 500–506.919
+[77] L. Breiman, Random forests, Machine learning 45 (1) (2001) 5–32.920
+[78] T. Chen, C. Guestrin, Xgboost: A scalable tree boosting system, in: Proceedings of the 22nd acm sigkdd international921
+conference on knowledge discovery and data mining, 2016, pp. 785–794.922
+[79] M. D. Shields, J. Zhang, The generalization of latin hypercube sampling, Reliability Engineering & System Safety 148 (2016)923
+96–108.924
+[80] F.-M. De Rainville, F.-A. Fortin, M.-A. Gardner, M. Parizeau, C. Gagn´ e, Deap: A python framework for evolutionary925
+algorithms, in: Proceedings of the 14th annual conference companion on Genetic and evolutionary computation, 2012, pp.926
+85–92.927
+[81] K. Deb, A. Pratap, S. Agarwal, T. Meyarivan, A fast and elitist multiobjective genetic algorithm: Nsga-ii, IEEE transactions928
+on evolutionary computation 6 (2) (2002) 182–197.929
+[82] E. Zitzler, L. Thiele, Multiobjective evolutionary algorithms: a comparative case study and the strength pareto approach,930
+IEEE transactions on Evolutionary Computation 3 (4) (2002) 257–271.931
+26

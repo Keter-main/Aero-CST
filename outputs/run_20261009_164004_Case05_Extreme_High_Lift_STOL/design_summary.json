@@ -1,0 +1,57 @@
+{
+  "design_name": "Case05_Extreme_High_Lift_STOL",
+  "timestamp": "20261009_164004",
+  "mode": "targets",
+  "objective": "multi_target_inverse",
+  "targets": {
+    "cl": {
+      "value": 1.5,
+      "op": ">=",
+      "weight": 1.5
+    }
+  },
+  "compliance": {
+    "items": [
+      {
+        "metric": "cl",
+        "label": "Lift Coefficient (Cl)",
+        "operator": ">=",
+        "target": 1.5,
+        "achieved": 1.554,
+        "delta": 0.054,
+        "delta_pct": 3.6,
+        "satisfied": true,
+        "score": 100.0,
+        "weight": 1.5
+      }
+    ],
+    "overall_score": 100.0,
+    "all_satisfied": true
+  },
+  "reynolds": 100000.0,
+  "geometry": {
+    "max_thickness_ratio": 0.16640260608699925,
+    "max_thickness_percent": 16.64,
+    "thickness_loc_chord_ratio": 0.26940689462821965,
+    "thickness_loc_chord_percent": 26.9,
+    "max_camber_ratio": 0.05509528369765533,
+    "max_camber_percent": 5.51,
+    "camber_loc_chord_ratio": 0.521174563807355,
+    "camber_loc_chord_percent": 52.1
+  },
+  "performance": {
+    "optimal_alpha_deg": 10.18,
+    "lift_cl": 1.554,
+    "drag_cd": 0.0285,
+    "moment_cm": -0.0914,
+    "efficiency_ld": 54.54,
+    "loiter_endurance_factor": 67.99,
+    "range_cruise_factor": 43.75
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

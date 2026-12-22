@@ -1,0 +1,56 @@
+{
+  "design_name": "Api_CST_Test",
+  "timestamp": "20261009_172631",
+  "mode": "objective",
+  "objective": "max_ld",
+  "targets": {},
+  "compliance": null,
+  "reynolds": 100000.0,
+  "cst_parameterization": {
+    "method": "Class-Shape Transformation (CST)",
+    "order": 3,
+    "cst_1_lower_0": -0.08345,
+    "cst_2_lower_1": 0.11808,
+    "cst_3_lower_2": -0.08607,
+    "cst_4_lower_3": 0.1992,
+    "cst_5_upper_0": 0.21843,
+    "cst_6_upper_1": 0.24656,
+    "cst_7_upper_2": 0.12516,
+    "cst_8_upper_3": 0.24844,
+    "cst_all": [
+      -0.08345,
+      0.11808,
+      -0.08607,
+      0.1992,
+      0.21843,
+      0.24656,
+      0.12516,
+      0.24844
+    ]
+  },
+  "geometry": {
+    "max_thickness_ratio": 0.08032184274419561,
+    "max_thickness_percent": 8.03,
+    "thickness_loc_chord_ratio": 0.21095399988757585,
+    "thickness_loc_chord_percent": 21.1,
+    "max_camber_ratio": 0.04374946092709889,
+    "max_camber_percent": 4.37,
+    "camber_loc_chord_ratio": 0.33419036072396613,
+    "camber_loc_chord_percent": 33.4
+  },
+  "performance": {
+    "optimal_alpha_deg": 5.6,
+    "lift_cl": 1.1537,
+    "drag_cd": 0.0148,
+    "moment_cm": -0.1404,
+    "efficiency_ld": 77.98,
+    "loiter_endurance_factor": 83.76,
+    "range_cruise_factor": 72.6
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

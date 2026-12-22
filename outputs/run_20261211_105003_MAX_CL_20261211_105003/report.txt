@@ -1,0 +1,37 @@
+==========================================================
+AERO-AI CST INVERSE AIRFOIL SYNTHESIS REPORT
+==========================================================
+Timestamp            : 20261211_105003
+Design Profile Name  : Airfoil_MAX_CL
+Optimization Mode    : OBJECTIVE (max_cl)
+Operating Reynolds   : 150,000
+Design Alpha         : 14.61 deg
+
+----------------------------------------------------------
+8-PARAMETER CST GEOMETRY WEIGHTS (Class-Shape Transformation):
+  Lower Surface (CST 1..4): [-0.0795, +0.0685, -0.0348, +0.2219]
+  Upper Surface (CST 5..8): [+0.3068, +0.3711, +0.1388, +0.3483]
+  Formula: zeta(psi) = sqrt(psi) * (1 - psi) * sum(A_i * B_{i,3}(psi))
+
+----------------------------------------------------------
+DERIVED PHYSICAL SHAPE METRICS:
+  Max Thickness (t/c): 11.92% (at 22.7% chord)
+  Max Camber (c/c)   : 5.91% (at 33.4% chord)
+
+----------------------------------------------------------
+AERODYNAMIC PERFORMANCE AT DESIGN POINT:
+  Lift Coefficient (Cl)         : 1.7877
+  Drag Coefficient (Cd)         : 0.0363
+  Quarter-Chord Moment (Cm)     : -0.1521
+  Aerodynamic Efficiency (L/D)  : 49.22
+  Loiter Factor (Cl^1.5 / Cd)   : 65.81
+  Range Factor (Cl^0.5 / Cd)    : 36.81
+
+
+----------------------------------------------------------
+OUTPUT ARTIFACTS GENERATED:
+  * Selig Coordinates : D:\AI Model for research_CST\outputs\run_20261211_105003_MAX_CL_20261211_105003\airfoil.dat
+  * Analytical Plot   : D:\AI Model for research_CST\outputs\run_20261211_105003_MAX_CL_20261211_105003\airfoil_performance.png
+  * Polar Sweep CSV   : D:\AI Model for research_CST\outputs\run_20261211_105003_MAX_CL_20261211_105003\polar_data.csv
+  * JSON Summary      : D:\AI Model for research_CST\outputs\run_20261211_105003_MAX_CL_20261211_105003\design_summary.json
+==========================================================

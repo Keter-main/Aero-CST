@@ -1,0 +1,31 @@
+{
+  "design_name": "Airfoil_MAX_CD",
+  "timestamp": "20261009_150511",
+  "objective": "max_cd",
+  "reynolds": 100000.0,
+  "geometry": {
+    "max_thickness_ratio": 0.13862520746339652,
+    "max_thickness_percent": 13.86,
+    "thickness_loc_chord_ratio": 0.4233287070623065,
+    "thickness_loc_chord_percent": 42.3,
+    "max_camber_ratio": 0.08705878914637165,
+    "max_camber_percent": 8.71,
+    "camber_loc_chord_ratio": 0.40450977300548874,
+    "camber_loc_chord_percent": 40.5
+  },
+  "performance": {
+    "optimal_alpha_deg": 14.77,
+    "lift_cl": 1.7409,
+    "drag_cd": 0.1326,
+    "moment_cm": -0.2154,
+    "efficiency_ld": 13.13,
+    "loiter_endurance_factor": 17.33,
+    "range_cruise_factor": 9.95
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

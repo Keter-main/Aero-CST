@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aero-AI CST | Inverse Airfoil Design &amp; Aerodynamic Synthesis</title>
+  <meta name="description" content="Physics-informed AI surrogate engine for aerodynamic inverse design and Selig 2D airfoil synthesis matching custom Cl, Cd, L/D, and Cm requirements.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="background-ambient">
+    <div class="warm-texture-overlay"></div>
+  </div>
+
+  <header class="app-header">
+    <div class="header-content">
+      <div class="brand-group">
+        <div class="brand-icon">
+          <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M4 16C10 8 20 6 28 16C20 20 12 21 4 16Z" fill="url(#brand-grad)" stroke="#c25e2e" stroke-width="1.6"/>
+            <path d="M4 16C12 13 22 13 28 16" stroke="#991b1b" stroke-width="1.2" stroke-dasharray="2 2"/>
+            <defs>
+              <linearGradient id="brand-grad" x1="4" y1="6" x2="28" y2="21" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#c25e2e" stop-opacity="0.25"/>
+                <stop stop-color="#b45309" stop-opacity="0.08"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Aero-AI <span>CST</span></h1>
+          <p class="tagline">Aerodynamic Inverse Design &amp; Airfoil Shape Synthesis</p>
+        </div>
+      </div>
+      <div class="header-badges">
+        <span class="status-pill online"><span class="dot"></span> CST-8 XGBoost Surrogate (Cl R² = 0.948)</span>
+        <span class="status-pill"><span class="icon">📁</span> UIUC Low-Speed Database (6,251 Points)</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- Left Configuration Sidebar -->
+    <aside class="config-sidebar" id="configSidebar">
+      <div class="glass-card config-card">
+        
+        <!-- Strategy / Mode Selector -->
+        <div class="mode-selector-wrapper">
+          <label class="mode-selector-label">Design Strategy</label>
+          <div class="mode-segmented" id="modeSegmented">
+            <button type="button" class="mode-btn active" data-mode="targets" id="btnModeTargets">
+              <span class="mode-icon">🎯</span>
+              <span class="mode-btn-content">
+                <strong>Target Requirements</strong>
+                <small>Match Cl, Cd, L/D, Cm</small>
+              </span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="objective" id="btnModeObjective">
+              <span class="mode-icon">⚡</span>
+              <span class="mode-btn-content">
+                <strong>Direct Maximizer</strong>
+                <small>Max L/D, Cl, Range...</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Strategy 1: Target Requirements Spec Panel -->
+        <div class="strategy-panel active" id="panelTargets">
+          <div class="section-title">
+            <span class="step-num">1</span>
+            <h2>Aerodynamic Targets</h2>
+          </div>
+          <p class="section-desc">Specify single or multiple aerodynamic flight requirements:</p>
+
+          <!-- Preset Chips -->
+          <div class="presets-section">
+            <span class="presets-label">Mission Presets:</span>
+            <div class="presets-row" id="presetsRow">
+              <button type="button" class="preset-chip active" data-preset="long_endurance_uav">⏱️ Loiter UAV</button>
+              <button type="button" class="preset-chip" data-preset="drone_cruise">🛩️ Drone Cruise</button>
+              <button type="button" class="preset-chip" data-preset="heavy_lift_stol">🚀 Heavy STOL</button>
+              <button type="button" class="preset-chip" data-preset="extreme_stol">🌲 Extreme STOL</button>
+              <button type="button" class="preset-chip" data-preset="high_speed_dash">🏎️ Dash Speed</button>
+              <button type="button" class="preset-chip" data-preset="tailless_flying_wing">🦅 Flying Wing</button>
+              <button type="button" class="preset-chip" data-preset="micro_uav_50k">🐝 Micro (50k)</button>
+              <button type="button" class="preset-chip" data-preset="custom">✏️ Custom</button>
+            </div>
+          </div>
+
+          <!-- Interactive Target Requirements Deck -->
+          <div class="target-cards-deck">
+            
+            <!-- Requirement Card: Cl -->
+            <div class="target-card active" id="cardTargetCl">
+              <div class="target-card-header">
+                <div class="target-label-group">
+                  <span class="target-icon">🚀</span>
+                  <div>
+                    <label class="target-title">Lift Coefficient (Cl)</label>
+                    <span class="target-hint">Operating lift force</span>
+                  </div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="chkTargetCl" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="target-card-body" id="bodyTargetCl">
+                <div class="target-input-row">
+                  <select id="opTargetCl" class="op-select" title="Constraint Type">
+                    <option value="=" selected>= Exactly Target</option>
+                    <option value=">=">≥ At Least</option>
+                    <option value="<=">≤ At Most</option>
+                  </select>
+                  <input type="number" id="valTargetClInput" min="0.10" max="1.80" step="0.01" value="0.85" class="target-number-input">
+                </div>
+                <div class="target-slider-wrapper">
+                  <input type="range" id="valTargetClSlider" min="0.10" max="1.80" step="0.01" value="0.85" class="target-slider">
+                  <div class="slider-ticks">
+                    <span>0.3 (Speed)</span>
+                    <span>0.85 (Cruise)</span>
+                    <span>1.5 (High Lift)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Requirement Card: Cd -->
+            <div class="target-card active" id="cardTargetCd">
+              <div class="target-card-header">
+                <div class="target-label-group">
+                  <span class="target-icon">🏎️</span>
+                  <div>
+                    <label class="target-title">Drag Coefficient (Cd)</label>
+                    <span class="target-hint">Profile &amp; form drag</span>
+                  </div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="chkTargetCd" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="target-card-body" id="bodyTargetCd">
+                <div class="target-input-row">
+                  <select id="opTargetCd" class="op-select" title="Constraint Type">
+                    <option value="<=" selected>≤ Upper Limit</option>
+                    <option value="=">= Exactly Target</option>
+                  </select>
+                  <input type="number" id="valTargetCdInput" min="0.0050" max="0.0400" step="0.0005" value="0.0140" class="target-number-input">
+                </div>
+                <div class="target-slider-wrapper">
+                  <input type="range" id="valTargetCdSlider" min="0.0050" max="0.0400" step="0.0005" value="0.0140" class="target-slider">
+                  <div class="slider-ticks">
+                    <span>0.008 (Laminar)</span>
+                    <span>0.014 (Clean)</span>
+                    <span>0.030 (Draggy)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Requirement Card: L/D -->
+            <div class="target-card active" id="cardTargetLd">
+              <div class="target-card-header">
+                <div class="target-label-group">
+                  <span class="target-icon">⚡</span>
+                  <div>
+                    <label class="target-title">Efficiency (L/D)</label>
+                    <span class="target-hint">Lift-to-drag glide ratio</span>
+                  </div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="chkTargetLd" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="target-card-body" id="bodyTargetLd">
+                <div class="target-input-row">
+                  <select id="opTargetLd" class="op-select" title="Constraint Type">
+                    <option value=">=" selected>≥ At Least</option>
+                    <option value="=">= Exactly Target</option>
+                  </select>
+                  <input type="number" id="valTargetLdInput" min="15" max="110" step="1" value="60" class="target-number-input">
+                </div>
+                <div class="target-slider-wrapper">
+                  <input type="range" id="valTargetLdSlider" min="15" max="110" step="1" value="60" class="target-slider">
+                  <div class="slider-ticks">
+                    <span>30 (Standard)</span>
+                    <span>60 (Glider)</span>
+                    <span>90 (Ultra)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Requirement Card: Cm -->
+            <div class="target-card" id="cardTargetCm">
+              <div class="target-card-header">
+                <div class="target-label-group">
+                  <span class="target-icon">🦅</span>
+                  <div>
+                    <label class="target-title">Pitch Moment (Cm)</label>
+                    <span class="target-hint">Quarter-chord pitch stability</span>
+                  </div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="chkTargetCm">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="target-card-body disabled" id="bodyTargetCm">
+                <div class="target-input-row">
+                  <select id="opTargetCm" class="op-select" title="Constraint Type">
+                    <option value=">=" selected>≥ More Reflexed</option>
+                    <option value="=">= Exactly Target</option>
+                    <option value="<=">≤ Below Value</option>
+                  </select>
+                  <input type="number" id="valTargetCmInput" min="-0.150" max="0.050" step="0.005" value="-0.020" class="target-number-input">
+                </div>
+                <div class="target-slider-wrapper">
+                  <input type="range" id="valTargetCmSlider" min="-0.150" max="0.050" step="0.005" value="-0.020" class="target-slider">
+                  <div class="slider-ticks">
+                    <span>-0.10 (Cambered)</span>
+                    <span>-0.02 (Stable)</span>
+                    <span>0.00 (Tailless)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="target-tip-box">
+            <span class="tip-icon">💡</span>
+            <p>You can enable <strong>just 1 requirement</strong> (e.g. only Cl) or <strong>multiple</strong>. If drag is unconstrained, the engine automatically minimizes profile drag.</p>
+          </div>
+        </div>
+
+        <!-- Strategy 2: Direct Objective Optimizer Panel -->
+        <div class="strategy-panel" id="panelObjective">
+          <div class="section-title">
+            <span class="step-num">1</span>
+            <h2>Aerodynamic Objective</h2>
+          </div>
+          <p class="section-desc">Select what global flight performance factor to maximize or minimize:</p>
+
+          <div class="objective-grid" id="objectiveGrid">
+            <button type="button" class="obj-btn active" data-id="max_ld" id="obj-max_ld">
+              <div class="obj-header">
+                <span class="obj-icon">⚡</span>
+                <span class="obj-badge">Efficiency</span>
+              </div>
+              <span class="obj-name">Max L/D</span>
+              <span class="obj-sub">Max Glide Ratio</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="max_cl" id="obj-max_cl">
+              <div class="obj-header">
+                <span class="obj-icon">🚀</span>
+                <span class="obj-badge">Heavy Lift</span>
+              </div>
+              <span class="obj-name">Max Lift (Cl)</span>
+              <span class="obj-sub">Low Stall / STOL</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="min_cd" id="obj-min_cd">
+              <div class="obj-header">
+                <span class="obj-icon">🏎️</span>
+                <span class="obj-badge">Dash Speed</span>
+              </div>
+              <span class="obj-name">Min Drag (Cd)</span>
+              <span class="obj-sub">High Speed Dash</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="max_endurance" id="obj-max_endurance">
+              <div class="obj-header">
+                <span class="obj-icon">⏱️</span>
+                <span class="obj-badge">Solar/Battery</span>
+              </div>
+              <span class="obj-name">Max Loiter</span>
+              <span class="obj-sub">Cl<sup>1.5</sup> / Cd</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="max_range" id="obj-max_range">
+              <div class="obj-header">
+                <span class="obj-icon">✈️</span>
+                <span class="obj-badge">Long Range</span>
+              </div>
+              <span class="obj-name">Max Range</span>
+              <span class="obj-sub">Cl<sup>0.5</sup> / Cd</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="min_cm" id="obj-min_cm">
+              <div class="obj-header">
+                <span class="obj-icon">🦅</span>
+                <span class="obj-badge">Tailless</span>
+              </div>
+              <span class="obj-name">Min Cm</span>
+              <span class="obj-sub">|Cm| &rarr; 0 Reflex</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="target_cl" id="obj-target_cl">
+              <div class="obj-header">
+                <span class="obj-icon">🎯</span>
+                <span class="obj-badge">Single Target</span>
+              </div>
+              <span class="obj-name">Target Cl</span>
+              <span class="obj-sub">Min Cd @ Cl</span>
+            </button>
+
+            <button type="button" class="obj-btn" data-id="max_cd" id="obj-max_cd">
+              <div class="obj-header">
+                <span class="obj-icon">🛑</span>
+                <span class="obj-badge">Airbrakes</span>
+              </div>
+              <span class="obj-name">Max Drag</span>
+              <span class="obj-sub">Descent Spoilers</span>
+            </button>
+          </div>
+
+          <!-- Single Target Cl Input (Shown only in objective mode when target_cl selected) -->
+          <div class="control-group hidden" id="targetClGroup">
+            <div class="control-header">
+              <label for="targetClInput">Target Cruise Cl</label>
+              <span class="control-value" id="targetClDisplay">0.80</span>
+            </div>
+            <div class="slider-box">
+              <input type="range" id="targetClSlider" min="0.2" max="1.6" step="0.05" value="0.80">
+              <input type="number" id="targetClInput" min="0.2" max="1.6" step="0.01" value="0.80">
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Section 2: Operating Flight Regime & Angle of Attack -->
+        <div class="collapsible-section">
+          <div class="section-title">
+            <span class="step-num">2</span>
+            <h2>Operating Flight Regime</h2>
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="reynoldsInput">Reynolds Number (Re)</label>
+              <span class="control-value" id="reynoldsDisplay">100,000</span>
+            </div>
+            <div class="slider-box">
+              <input type="range" id="reynoldsSlider" min="30000" max="450000" step="5000" value="100000">
+              <input type="number" id="reynoldsInput" min="20000" max="500000" step="1000" value="100000">
+            </div>
+            <div class="chips-row">
+              <button type="button" class="chip-btn" data-val="50000">Micro (50k)</button>
+              <button type="button" class="chip-btn active" data-val="100000">Drone (100k)</button>
+              <button type="button" class="chip-btn" data-val="200000">Glider (200k)</button>
+              <button type="button" class="chip-btn" data-val="350000">Fast (350k)</button>
+            </div>
+          </div>
+
+          <!-- Angle of Attack Constraint Option -->
+          <div class="control-group alpha-setting-group">
+            <div class="control-header">
+              <label>Angle of Attack (&alpha;)</label>
+              <span class="control-value" id="alphaModeDisplay">Auto-Optimized</span>
+            </div>
+            <div class="alpha-mode-toggle">
+              <button type="button" class="alpha-btn active" id="btnAlphaAuto">Auto Optimum (-2° to 15°)</button>
+              <button type="button" class="alpha-btn" id="btnAlphaFixed">Fixed Cruise Attitude</button>
+            </div>
+            <div class="fixed-alpha-box hidden" id="fixedAlphaBox">
+              <span class="sub-label">Lock &alpha; to:</span>
+              <div class="slider-box">
+                <input type="range" id="fixedAlphaSlider" min="-2.0" max="12.0" step="0.25" value="3.0">
+                <input type="number" id="fixedAlphaInput" min="-2.0" max="15.0" step="0.1" value="3.0">
+                <span class="unit-tag">deg</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Section 3: Structural Envelope Constraints -->
+        <div class="collapsible-section">
+          <div class="section-title">
+            <span class="step-num">3</span>
+            <h2>Structural Envelope</h2>
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label>Thickness Bounds (t/c)</label>
+              <span class="control-value"><span id="tminDisplay">8.0</span>% – <span id="tmaxDisplay">16.0</span>%</span>
+            </div>
+            <div class="dual-range-row">
+              <div class="dual-col">
+                <span class="sub-label">Min t/c:</span>
+                <input type="number" id="tminInput" min="4.0" max="15.0" step="0.5" value="8.0">
+              </div>
+              <div class="dual-col">
+                <span class="sub-label">Max t/c:</span>
+                <input type="number" id="tmaxInput" min="6.0" max="25.0" step="0.5" value="16.0">
+              </div>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="cmaxInput">Maximum Camber (c/c)</label>
+              <span class="control-value"><span id="cmaxDisplay">10.0</span>%</span>
+            </div>
+            <div class="slider-box">
+              <input type="range" id="cmaxSlider" min="1.0" max="12.0" step="0.5" value="10.0">
+              <input type="number" id="cmaxInput" min="0.0" max="15.0" step="0.5" value="10.0">
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label for="designNameInput" class="sub-label">Design Name (Optional)</label>
+            <input type="text" id="designNameInput" class="text-input" placeholder="e.g. AeroWing_Glider_01">
+          </div>
+        </div>
+
+        <!-- Action Synthesis Button -->
+        <div class="action-deck">
+          <button type="button" class="action-btn primary-btn warm-btn" id="synthesizeBtn">
+            <span class="btn-spinner hidden" id="btnSpinner"></span>
+            <span class="btn-text" id="btnText">✦ Synthesize Optimal Airfoil</span>
+          </button>
+          <span class="shortcut-tip">Tip: Press <code>Ctrl + Enter</code> to synthesize</span>
+        </div>
+
+      </div>
+    </aside>
+
+    <!-- Right Dashboard Area -->
+    <section class="dashboard-area">
+
+      <!-- Target Compliance Verification Banner (Shown for target mode results) -->
+      <div class="compliance-banner glass-card hidden" id="complianceBanner">
+        <div class="compliance-header">
+          <div class="compliance-title-group">
+            <span class="compliance-badge" id="complianceBadge">
+              <span class="badge-dot"></span>
+              <span id="complianceScoreText">100% Match</span>
+            </span>
+            <h3>Requirement Compliance Verification</h3>
+          </div>
+          <span class="compliance-status-pill" id="complianceStatusPill">All Targets Satisfied</span>
+        </div>
+        <div class="compliance-items-grid" id="complianceItemsGrid">
+          <!-- Dynamically populated compliance chips -->
+        </div>
+      </div>
+
+      <!-- KPI Metric Cards Bar -->
+      <div class="kpi-grid">
+        <div class="kpi-card" id="kpi-ld">
+          <span class="kpi-label">Efficiency (L/D)</span>
+          <span class="kpi-value text-green" id="valLd">--</span>
+          <span class="kpi-sub">Lift-to-Drag Ratio</span>
+        </div>
+        <div class="kpi-card" id="kpi-cl">
+          <span class="kpi-label">Lift Coeff (Cl)</span>
+          <span class="kpi-value text-blue" id="valCl">--</span>
+          <span class="kpi-sub" id="subCl">Operating Point</span>
+        </div>
+        <div class="kpi-card" id="kpi-cd">
+          <span class="kpi-label">Drag Coeff (Cd)</span>
+          <span class="kpi-value text-cyan" id="valCd">--</span>
+          <span class="kpi-sub" id="subCd">Profile Drag</span>
+        </div>
+        <div class="kpi-card" id="kpi-cm">
+          <span class="kpi-label">Moment (Cm)</span>
+          <span class="kpi-value text-purple" id="valCm">--</span>
+          <span class="kpi-sub">Quarter-Chord</span>
+        </div>
+        <div class="kpi-card" id="kpi-thick">
+          <span class="kpi-label">Max Thickness</span>
+          <span class="kpi-value" id="valThick">--</span>
+          <span class="kpi-sub" id="subThick">at --% chord</span>
+        </div>
+        <div class="kpi-card" id="kpi-camber">
+          <span class="kpi-label">Max Camber</span>
+          <span class="kpi-value" id="valCamber">--</span>
+          <span class="kpi-sub" id="subCamber">at --% chord</span>
+        </div>
+        <div class="kpi-card" id="kpi-alpha">
+          <span class="kpi-label">Optimal Alpha</span>
+          <span class="kpi-value text-amber" id="valAlpha">--</span>
+          <span class="kpi-sub">Angle of Attack</span>
+        </div>
+      </div>
+
+      <!-- Main Visualizer Panel with Tabs -->
+      <div class="visualizer-container glass-card">
+        <div class="viz-header">
+          <div class="viz-tabs">
+            <button type="button" class="tab-btn active" data-tab="geometryTab" id="tab-geometry">Airfoil Geometry (2D)</button>
+            <button type="button" class="tab-btn" data-tab="polarsTab" id="tab-polars">Aerodynamic Polars</button>
+            <button type="button" class="tab-btn" data-tab="reportPlotTab" id="tab-reportPlot">5-Panel Engineering Plot</button>
+            <button type="button" class="tab-btn" data-tab="coordsTab" id="tab-coords">Selig Coordinates (.dat)</button>
+            <button type="button" class="tab-btn" data-tab="reportTxtTab" id="tab-reportTxt">Engineering Report</button>
+          </div>
+          <div class="viz-actions" id="vizActions">
+            <a href="#" class="icon-link-btn" id="btnDownloadDat" download="airfoil.dat" title="Download Selig .dat">
+              <span>⬇ .dat (Selig)</span>
+            </a>
+            <a href="#" class="icon-link-btn" id="btnDownloadCsv" download="polar_data.csv" title="Download Polar CSV">
+              <span>⬇ .csv (Polars)</span>
+            </a>
+            <a href="#" class="icon-link-btn" id="btnDownloadPlot" download="airfoil_performance.png" title="Download High-Res Plot">
+              <span>⬇ .png (Plot)</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="tab-panes">
+          <!-- Tab 1: 2D Geometry Canvas -->
+          <div class="tab-pane active" id="geometryTab">
+            <div class="canvas-wrapper">
+              <div class="canvas-controls">
+                <label><input type="checkbox" id="chkCamber" checked> Mean Camber Line</label>
+                <label><input type="checkbox" id="chkThickness" checked> Max Thickness Line</label>
+                <label><input type="checkbox" id="chkPoints"> Surface Mesh Nodes</label>
+                <button type="button" class="mini-btn" id="btnResetView">Reset Aspect</button>
+              </div>
+              <canvas id="airfoilCanvas" width="960" height="380"></canvas>
+              <div class="canvas-tooltip hidden" id="canvasTooltip"></div>
+            </div>
+            <div class="cst-coefficients-panel" id="cstCoeffsPanel">
+              <div class="cst-panel-header">
+                <div class="cst-title-group">
+                  <span class="cst-badge">CST-8 Kulfan Parameterization</span>
+                  <span class="cst-formula">&zeta;(&psi;) = &radic;&psi;(1 &minus; &psi;) &sum; A<sub>i</sub> B<sub>i,3</sub>(&psi;)</span>
+                </div>
+                <span class="cst-order-tag">3rd-Order Bernstein Polynomials</span>
+              </div>
+              <div class="cst-grid">
+                <div class="cst-group upper">
+                  <span class="cst-group-title">Upper Surface Weights (wu / CST 5&ndash;8)</span>
+                  <div class="cst-tags-row" id="cstUpperTags">
+                    <span class="cst-chip"><span>A<sub>u0</sub>:</span> <strong id="cstVal5">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>u1</sub>:</span> <strong id="cstVal6">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>u2</sub>:</span> <strong id="cstVal7">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>u3</sub>:</span> <strong id="cstVal8">--</strong></span>
+                  </div>
+                </div>
+                <div class="cst-group lower">
+                  <span class="cst-group-title">Lower Surface Weights (wl / CST 1&ndash;4)</span>
+                  <div class="cst-tags-row" id="cstLowerTags">
+                    <span class="cst-chip"><span>A<sub>l0</sub>:</span> <strong id="cstVal1">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>l1</sub>:</span> <strong id="cstVal2">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>l2</sub>:</span> <strong id="cstVal3">--</strong></span>
+                    <span class="cst-chip"><span>A<sub>l3</sub>:</span> <strong id="cstVal4">--</strong></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="geometry-info-strip">
+              <span><strong>Parameterization:</strong> 8-Parameter CST (Kulfan Class-Shape Transformation)</span>
+              <span><strong>Resolution:</strong> 160 Cosine Boundary Nodes</span>
+              <span id="geometryStatusTag">Ready for XFLR5, XFOIL &amp; SolidWorks</span>
+            </div>
+          </div>
+
+          <!-- Tab 2: Interactive Polars Canvas -->
+          <div class="tab-pane" id="polarsTab">
+            <div class="polar-subtabs">
+              <button type="button" class="subtab-btn active" data-polar="cl">Lift Polar (Cl vs &alpha;)</button>
+              <button type="button" class="subtab-btn" data-polar="cd">Drag Polar (Cd vs &alpha;)</button>
+              <button type="button" class="subtab-btn" data-polar="ld">Efficiency Polar (L/D vs &alpha;)</button>
+              <button type="button" class="subtab-btn" data-polar="dragPolar">Lilienthal Polar (Cl vs Cd)</button>
+            </div>
+            <div class="canvas-wrapper">
+              <canvas id="polarCanvas" width="960" height="380"></canvas>
+            </div>
+          </div>
+
+          <!-- Tab 3: 5-Panel High-Res Plot -->
+          <div class="tab-pane" id="reportPlotTab">
+            <div class="plot-preview-box">
+              <img id="highResPlotImg" src="" alt="High-Resolution Aerodynamic Plot" class="hidden">
+              <div class="empty-state" id="plotEmptyState">
+                <span class="empty-icon">📊</span>
+                <p>Run optimization to view the generated 5-panel engineering plot.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Raw Coordinates Preview -->
+          <div class="tab-pane" id="coordsTab">
+            <div class="coords-box">
+              <div class="coords-header">
+                <span id="coordsFileLabel">airfoil.dat</span>
+                <button type="button" class="mini-btn" id="btnCopyCoords">Copy to Clipboard</button>
+              </div>
+              <pre id="coordsCodeBlock">Run an optimization to view raw Selig coordinates.</pre>
+            </div>
+          </div>
+
+          <!-- Tab 5: Formatted Engineering Report -->
+          <div class="tab-pane" id="reportTxtTab">
+            <div class="coords-box">
+              <div class="coords-header">
+                <span>report.txt</span>
+                <button type="button" class="mini-btn" id="btnCopyReport">Copy Report</button>
+              </div>
+              <pre id="reportCodeBlock">Run an optimization to view the generated engineering report.</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Past Runs History Drawer -->
+      <div class="history-section glass-card">
+        <div class="history-header">
+          <div class="history-title-group">
+            <span class="icon">📁</span>
+            <h3>Saved Structured Runs (outputs/ folder)</h3>
+          </div>
+          <button type="button" class="mini-btn" id="btnRefreshRuns">Refresh List</button>
+        </div>
+        <div class="history-list" id="historyList">
+          <div class="empty-history">No past optimization runs found.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Aero-AI CST &bull; Physics-Informed Aerodynamic Surrogate Optimization &bull; UIUC Low-Speed Airfoil Data</p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

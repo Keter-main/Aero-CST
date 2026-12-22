@@ -1,0 +1,110 @@
+{
+  "design_name": "Airfoil_TargetSpec",
+  "timestamp": "20261023_082607",
+  "mode": "targets",
+  "objective": "multi_target_inverse",
+  "targets": {
+    "cl": {
+      "value": 0.85,
+      "op": "=",
+      "weight": 1.0
+    },
+    "cd": {
+      "value": 0.014,
+      "op": "<=",
+      "weight": 1.0
+    },
+    "ld": {
+      "value": 60.0,
+      "op": ">=",
+      "weight": 1.0
+    }
+  },
+  "compliance": {
+    "items": [
+      {
+        "metric": "cl",
+        "label": "Lift Coefficient (Cl)",
+        "achieved": 1.041,
+        "target": 0.85,
+        "operator": "=",
+        "satisfied": false,
+        "delta": 0.191,
+        "delta_pct": 22.47,
+        "weight": 1.0
+      },
+      {
+        "metric": "cd",
+        "label": "Drag Coefficient (Cd)",
+        "achieved": 0.0345,
+        "target": 0.014,
+        "operator": "<=",
+        "satisfied": false,
+        "delta": 0.0205,
+        "delta_pct": 146.6,
+        "weight": 1.0
+      },
+      {
+        "metric": "ld",
+        "label": "Lift-to-Drag Ratio (L/D)",
+        "achieved": 30.15,
+        "target": 60.0,
+        "operator": ">=",
+        "satisfied": false,
+        "delta": -29.85,
+        "delta_pct": -49.75,
+        "weight": 1.0
+      }
+    ],
+    "overall_score": 4.1,
+    "all_satisfied": false
+  },
+  "reynolds": 100000.0,
+  "cst_parameterization": {
+    "method": "Class-Shape Transformation (CST)",
+    "order": 3,
+    "cst_1_lower_0": -0.2132,
+    "cst_2_lower_1": -0.15497,
+    "cst_3_lower_2": -0.03827,
+    "cst_4_lower_3": 0.05774,
+    "cst_5_upper_0": 0.27287,
+    "cst_6_upper_1": 0.35255,
+    "cst_7_upper_2": 0.10642,
+    "cst_8_upper_3": 0.21578,
+    "cst_all": [
+      -0.2132,
+      -0.15497,
+      -0.03827,
+      0.05774,
+      0.27287,
+      0.35255,
+      0.10642,
+      0.21578
+    ]
+  },
+  "geometry": {
+    "max_thickness_ratio": 0.16586898891845164,
+    "max_thickness_percent": 16.59,
+    "thickness_loc_chord_ratio": 0.244282260448289,
+    "thickness_loc_chord_percent": 24.4,
+    "max_camber_ratio": 0.025684568505866673,
+    "max_camber_percent": 2.57,
+    "camber_loc_chord_ratio": 0.41100105216122484,
+    "camber_loc_chord_percent": 41.1
+  },
+  "performance": {
+    "optimal_alpha_deg": 8.48,
+    "lift_cl": 1.041,
+    "drag_cd": 0.0345,
+    "moment_cm": -0.084,
+    "efficiency_ld": 30.15,
+    "loiter_endurance_factor": 30.76,
+    "range_cruise_factor": 29.55
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

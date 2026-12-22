@@ -1,0 +1,43 @@
+==========================================================
+AERO-AI CST INVERSE AIRFOIL SYNTHESIS REPORT
+==========================================================
+Timestamp            : 20261211_104910
+Design Profile Name  : Airfoil_TargetSpec
+Optimization Mode    : TARGETS (multi_target_inverse)
+Operating Reynolds   : 100,000
+Design Alpha         : 8.48 deg
+
+----------------------------------------------------------
+8-PARAMETER CST GEOMETRY WEIGHTS (Class-Shape Transformation):
+  Lower Surface (CST 1..4): [-0.2132, -0.1550, -0.0383, +0.0577]
+  Upper Surface (CST 5..8): [+0.2729, +0.3525, +0.1064, +0.2158]
+  Formula: zeta(psi) = sqrt(psi) * (1 - psi) * sum(A_i * B_{i,3}(psi))
+
+----------------------------------------------------------
+DERIVED PHYSICAL SHAPE METRICS:
+  Max Thickness (t/c): 16.59% (at 24.4% chord)
+  Max Camber (c/c)   : 2.57% (at 41.1% chord)
+
+----------------------------------------------------------
+AERODYNAMIC PERFORMANCE AT DESIGN POINT:
+  Lift Coefficient (Cl)         : 1.0410
+  Drag Coefficient (Cd)         : 0.0345
+  Quarter-Chord Moment (Cm)     : -0.0840
+  Aerodynamic Efficiency (L/D)  : 30.15
+  Loiter Factor (Cl^1.5 / Cd)   : 30.76
+  Range Factor (Cl^0.5 / Cd)    : 29.55
+
+----------------------------------------------------------
+TARGET REQUIREMENT COMPLIANCE & VERIFICATION:
+Overall Spec Match Score : 4.1% (PARTIAL / FEASIBLE)
+  * Lift Coefficient (Cl)     : Target = 0.85    | Achieved: 1.041   (+22.47%) [BEST EFFORT]
+  * Drag Coefficient (Cd)     : Target <= 0.014   | Achieved: 0.0345  (+146.60%) [BEST EFFORT]
+  * Lift-to-Drag Ratio (L/D)  : Target >= 60.0    | Achieved: 30.15   (-49.75%) [BEST EFFORT]
+
+----------------------------------------------------------
+OUTPUT ARTIFACTS GENERATED:
+  * Selig Coordinates : D:\AI Model for research_CST\outputs\run_20261211_104910_TargetSpec_20261211_104910\airfoil.dat
+  * Analytical Plot   : D:\AI Model for research_CST\outputs\run_20261211_104910_TargetSpec_20261211_104910\airfoil_performance.png
+  * Polar Sweep CSV   : D:\AI Model for research_CST\outputs\run_20261211_104910_TargetSpec_20261211_104910\polar_data.csv
+  * JSON Summary      : D:\AI Model for research_CST\outputs\run_20261211_104910_TargetSpec_20261211_104910\design_summary.json
+==========================================================

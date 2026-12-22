@@ -1,0 +1,56 @@
+{
+  "design_name": "Airfoil_MAX_CL",
+  "timestamp": "20261211_105003",
+  "mode": "objective",
+  "objective": "max_cl",
+  "targets": {},
+  "compliance": null,
+  "reynolds": 150000.0,
+  "cst_parameterization": {
+    "method": "Class-Shape Transformation (CST)",
+    "order": 3,
+    "cst_1_lower_0": -0.07949,
+    "cst_2_lower_1": 0.06852,
+    "cst_3_lower_2": -0.03477,
+    "cst_4_lower_3": 0.22191,
+    "cst_5_upper_0": 0.30681,
+    "cst_6_upper_1": 0.37114,
+    "cst_7_upper_2": 0.13881,
+    "cst_8_upper_3": 0.34825,
+    "cst_all": [
+      -0.07949,
+      0.06852,
+      -0.03477,
+      0.22191,
+      0.30681,
+      0.37114,
+      0.13881,
+      0.34825
+    ]
+  },
+  "geometry": {
+    "max_thickness_ratio": 0.11924936236001304,
+    "max_thickness_percent": 11.92,
+    "thickness_loc_chord_ratio": 0.22740261391866617,
+    "thickness_loc_chord_percent": 22.7,
+    "max_camber_ratio": 0.05907905167059531,
+    "max_camber_percent": 5.91,
+    "camber_loc_chord_ratio": 0.33419036072396613,
+    "camber_loc_chord_percent": 33.4
+  },
+  "performance": {
+    "optimal_alpha_deg": 14.61,
+    "lift_cl": 1.7877,
+    "drag_cd": 0.0363,
+    "moment_cm": -0.1521,
+    "efficiency_ld": 49.22,
+    "loiter_endurance_factor": 65.81,
+    "range_cruise_factor": 36.81
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}

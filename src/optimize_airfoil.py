@@ -1,0 +1,934 @@
+"""
+optimize_airfoil.py
+Aerodynamic Inverse Design & Shape Optimization Engine using 8-Parameter
+Class-Shape Transformation (CST / Kulfan Parameterization).
+
+Matches the research methodology in:
+"Machine Learning Driven Optimisation of Low-Reynolds Number UAV Airfoils
+Using Genetic Algorithm" (Udupa et al.)
+
+Geometry Formulation:
+  8 CST Bernstein Polynomial Coefficients:
+    - CST 1..4: Lower surface shape weights [wl1, wl2, wl3, wl4]
+    - CST 5..8: Upper surface shape weights [wu1, wu2, wu3, wu4]
+    - zeta(psi) = sqrt(psi) * (1 - psi) * sum(Ai * Bi,3(psi))
+
+Optimizes CST parameters and Angle of Attack to maximize or minimize any aerodynamic objective:
+  - max_ld        : Maximum Lift-to-Drag Ratio (Aerodynamic Efficiency)
+  - max_cl        : Maximum Lift Coefficient (Heavy Lift, STOL)
+  - min_cd        : Minimum Profile Drag (High Speed, Low Power)
+  - max_cd        : Maximum Drag (Airbrakes, Spoilers)
+  - max_endurance : Loiter/Endurance Factor (Cl^1.5 / Cd)
+  - max_range     : Cruise/Range Factor (Cl^0.5 / Cd)
+  - min_cm        : Pitch Stability (Quarter-chord pitching moment |Cm| -> 0)
+  - target_cl     : Achieving target Cl with minimal drag (maximum L/D at target Cl)
+  - Multi-target requirements mode: Arbitrary Cl, Cd, Cm, L/D equality and inequality bounds.
+
+Outputs in 'outputs/<run_name>/':
+  1. airfoil.dat             - Exact 2D Selig-format coordinate file for XFLR5 / XFOIL / CFD
+  2. airfoil_performance.png - 5-panel high-res aerodynamic polar and shape plot
+  3. design_summary.json     - Machine-readable 8-CST coefficients and flight metrics
+  4. polar_data.csv          - Complete polar sweep from alpha = -4° to +15°
+  5. report.txt              - Formatted engineering summary report with CST parameter table
+"""
+
+import os
+import sys
+import json
+import argparse
+import datetime
+from pathlib import Path
+import joblib
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.optimize import differential_evolution, minimize
+
+if __package__ is None or __package__ == "":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.cst_airfoil import (
+    generate_cst_coordinates,
+    fit_cst_from_coordinates,
+    fit_cst_from_file,
+    evaluate_cst_surface,
+)
+from src.paths import CST_SURROGATE_MODEL, GEOM_SURROGATE_MODEL, OUTPUTS_DIR
+from src.train_cst_surrogate import engineer_cst_features
+
+
+def load_surrogate_bundle(bundle_path=None):
+    """Loads the trained CST AI surrogate model bundle."""
+    candidates = [
+        bundle_path,
+        str(CST_SURROGATE_MODEL),
+        str(GEOM_SURROGATE_MODEL),
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
+            return joblib.load(p)
+    raise FileNotFoundError(
+        "Surrogate model not found. Run 'python src/train_cst_surrogate.py' first."
+    )
+
+
+def predict_aerodynamics_cst(surrogate_bundle, cst_coeffs, reynolds, alpha):
+    """
+    Evaluates Cl, Cd, Cm, L/D, Endurance, and Range factors for
+    an 8-parameter CST airfoil and flight condition.
+    """
+    models = surrogate_bundle["models"]
+    cst_matrix = np.asarray(cst_coeffs, dtype=float).reshape(1, 8)
+    feat = engineer_cst_features(cst_matrix, [reynolds], [alpha])
+
+    cl = float(models["cl"].predict(feat)[0])
+    cd = float(models["cd"].predict(feat)[0])
+    cm = float(models["cm"].predict(feat)[0])
+
+    # Physical lower bound on profile drag for low-Re viscous flow
+    cd = max(cd, 0.0035)
+
+    ld = cl / cd if cd > 0 else 0.0
+    endurance = (cl**1.5) / cd if (cl > 0 and cd > 0) else 0.0
+    range_factor = (cl**0.5) / cd if (cl > 0 and cd > 0) else 0.0
+
+    return {
+        "cl": cl,
+        "cd": cd,
+        "cm": cm,
+        "ld": ld,
+        "endurance": endurance,
+        "range_factor": range_factor,
+    }
+
+
+def predict_aerodynamics(surrogate_bundle, *args, **kwargs):
+    """
+    Polymorphic prediction interface:
+    Accepts either:
+      predict_aerodynamics(surrogate_bundle, cst_coeffs, reynolds, alpha)
+      or legacy:
+      predict_aerodynamics(surrogate_bundle, t_max, x_t, c_max, x_c, reynolds, alpha)
+    """
+    if len(args) == 3:
+        cst_coeffs, reynolds, alpha = args
+        return predict_aerodynamics_cst(surrogate_bundle, cst_coeffs, reynolds, alpha)
+    elif len(args) == 6:
+        t_max, x_t, c_max, x_c, reynolds, alpha = args
+        coords, _, _, _ = _generate_naca_coordinates(t_max, x_t, c_max, x_c)
+        cst = fit_cst_from_coordinates(coords)
+        if cst is None:
+            cst = [-0.15, -0.15, -0.05, 0.02, 0.15, 0.25, 0.20, 0.15]
+        return predict_aerodynamics_cst(surrogate_bundle, cst, reynolds, alpha)
+    elif "cst_coeffs" in kwargs:
+        return predict_aerodynamics_cst(
+            surrogate_bundle,
+            kwargs["cst_coeffs"],
+            kwargs.get("reynolds", 100000.0),
+            kwargs.get("alpha", 4.0),
+        )
+    else:
+        raise ValueError("Invalid arguments passed to predict_aerodynamics")
+
+
+def _generate_naca_coordinates(t_max, x_t, c_max, x_c, n_points=160):
+    """Internal helper to convert legacy NACA-type parameters to coordinates."""
+    beta = np.linspace(0.0, np.pi, n_points // 2)
+    x = 0.5 * (1.0 - np.cos(beta))
+    yc = np.zeros_like(x)
+    dyc_dx = np.zeros_like(x)
+
+    if c_max > 1e-4 and 0.05 < x_c < 0.95:
+        mask_fwd = x <= x_c
+        yc[mask_fwd] = (c_max / (x_c**2)) * (2.0 * x_c * x[mask_fwd] - x[mask_fwd]**2)
+        dyc_dx[mask_fwd] = (2.0 * c_max / (x_c**2)) * (x_c - x[mask_fwd])
+
+        mask_aft = x > x_c
+        yc[mask_aft] = (c_max / ((1.0 - x_c)**2)) * ((1.0 - 2.0 * x_c) + 2.0 * x_c * x[mask_aft] - x[mask_aft]**2)
+        dyc_dx[mask_aft] = (2.0 * c_max / ((1.0 - x_c)**2)) * (x_c - x[mask_aft])
+
+    p = np.log(0.30) / np.log(x_t) if (x_t > 0.05 and abs(x_t - 0.30) > 1e-4) else 1.0
+    x_warp = np.clip(x**p, 0.0, 1.0)
+    yt_raw = 5.0 * 0.10 * (
+        0.2969 * np.sqrt(x_warp)
+        - 0.1260 * x_warp
+        - 0.3516 * (x_warp**2)
+        + 0.2843 * (x_warp**3)
+        - 0.1036 * (x_warp**4)
+    )
+    max_raw = np.max(yt_raw)
+    yt = (t_max / (2.0 * max_raw)) * yt_raw if max_raw > 0 else np.zeros_like(x)
+    yt = np.maximum(yt, 0.0)
+    yt[0], yt[-1] = 0.0, 0.0
+
+    theta = np.arctan(dyc_dx)
+    xu = x - yt * np.sin(theta)
+    yu = yc + yt * np.cos(theta)
+    xl = x + yt * np.sin(theta)
+    yl = yc - yt * np.cos(theta)
+    xu[0], yu[0], xl[0], yl[0] = 0.0, 0.0, 0.0, 0.0
+    xu[-1], yu[-1], xl[-1], yl[-1] = 1.0, 0.0, 1.0, 0.0
+
+    coords_upper = np.column_stack([xu[::-1], yu[::-1]])
+    coords_lower = np.column_stack([xl[1:], yl[1:]])
+    return np.vstack([coords_upper, coords_lower]), x, yc, yt * 2.0
+
+
+def generate_airfoil_coordinates(*args, **kwargs):
+    """
+    Coordinates generator supporting both CST (list of 8 floats)
+    or legacy 4 parameters (t_max, x_t, c_max, x_c).
+    """
+    if len(args) == 1 and hasattr(args[0], "__len__") and len(args[0]) == 8:
+        coords, x, yc, yt, _ = generate_cst_coordinates(args[0], n_points=kwargs.get("n_points", 160))
+        return coords, x, yc, yt
+    elif len(args) >= 4:
+        # Legacy NACA call
+        coords, x, yc, yt = _generate_naca_coordinates(args[0], args[1], args[2], args[3], n_points=kwargs.get("n_points", 160))
+        return coords, x, yc, yt
+    elif "cst_coeffs" in kwargs:
+        coords, x, yc, yt, _ = generate_cst_coordinates(kwargs["cst_coeffs"], n_points=kwargs.get("n_points", 160))
+        return coords, x, yc, yt
+    else:
+        raise ValueError("Invalid arguments passed to generate_airfoil_coordinates")
+
+
+def compute_polar_sweep(surrogate_bundle, cst_coeffs, reynolds, alpha_min=-4.0, alpha_max=15.0, n_points=39):
+    """Computes a continuous polar sweep DataFrame for the given CST geometry."""
+    # If legacy 4 parameters passed as cst_coeffs tuple:
+    if hasattr(cst_coeffs, "__len__") and len(cst_coeffs) == 4:
+        coords, _, _, _ = _generate_naca_coordinates(*cst_coeffs)
+        cst_coeffs = fit_cst_from_coordinates(coords)
+
+    alphas = np.linspace(alpha_min, alpha_max, n_points)
+    rows = []
+    for a in alphas:
+        aero = predict_aerodynamics_cst(surrogate_bundle, cst_coeffs, reynolds, a)
+        rows.append({
+            "alpha": float(round(a, 2)),
+            "cl": float(aero["cl"]),
+            "cd": float(aero["cd"]),
+            "cm": float(aero["cm"]),
+            "ld": float(aero["ld"]),
+            "endurance": float(aero["endurance"]),
+            "range_factor": float(aero["range_factor"]),
+        })
+    return pd.DataFrame(rows)
+
+
+def save_selig_dat_file(coords, airfoil_name, filepath="airfoil.dat"):
+    """Writes airfoil coordinates to a standard Selig-format .dat file."""
+    with open(filepath, "w") as f:
+        f.write(f"{airfoil_name}\n")
+        for pt in coords:
+            f.write(f"  {pt[0]:.6f}   {pt[1]:.6f}\n")
+
+
+def normalize_target_specs(targets):
+    """Normalizes multi-target requirements dictionary."""
+    if not targets:
+        return {}
+
+    normalized = {}
+    valid_metrics = {"cl", "cd", "cm", "ld", "endurance", "range_factor"}
+
+    for k, v in targets.items():
+        k_lower = k.lower().strip()
+        if k_lower not in valid_metrics:
+            continue
+
+        if isinstance(v, (int, float)):
+            normalized[k_lower] = {
+                "value": float(v),
+                "op": "<=" if k_lower == "cd" else "=",
+                "weight": 1.0,
+            }
+        elif isinstance(v, dict):
+            val = float(v.get("value", 0.0))
+            op = str(v.get("op", "=")).strip()
+            if op not in ("=", "==", "<=", "<", ">=", ">"):
+                op = "="
+            weight = float(v.get("weight", 1.0))
+            normalized[k_lower] = {
+                "value": val,
+                "op": op,
+                "weight": max(0.1, weight),
+            }
+
+    return normalized
+
+
+def evaluate_target_compliance(targets, aero):
+    """Evaluates target match score and compliance."""
+    if not targets:
+        return {"items": [], "overall_score": 100.0, "all_satisfied": True}
+
+    metric_names = {
+        "cl": "Lift Coefficient (Cl)",
+        "cd": "Drag Coefficient (Cd)",
+        "cm": "Pitching Moment (Cm)",
+        "ld": "Lift-to-Drag Ratio (L/D)",
+        "endurance": "Loiter Factor (Cl^1.5/Cd)",
+        "range_factor": "Range Factor (Cl^0.5/Cd)",
+    }
+
+    scales = {
+        "cl": 0.10,
+        "cd": 0.002,
+        "cm": 0.02,
+        "ld": 5.0,
+        "endurance": 5.0,
+        "range_factor": 5.0,
+    }
+
+    items = []
+    total_penalty = 0.0
+    total_weights = 0.0
+    all_satisfied = True
+
+    for metric, spec in targets.items():
+        val = aero[metric]
+        target_val = spec["value"]
+        op = spec["op"]
+        w = spec.get("weight", 1.0)
+        sc = scales.get(metric, 1.0)
+        total_weights += w
+
+        satisfied = False
+        delta = val - target_val
+        delta_pct = (delta / abs(target_val) * 100.0) if abs(target_val) > 1e-6 else 0.0
+
+        if op in ("=", "=="):
+            err_norm = abs(delta) / sc
+            satisfied = err_norm <= 0.35
+            penalty = min(err_norm, 4.0) * 25.0
+        elif op in ("<=", "<"):
+            if val <= target_val:
+                satisfied = True
+                penalty = 0.0
+            else:
+                err_norm = (val - target_val) / sc
+                satisfied = False
+                penalty = min(err_norm, 4.0) * 30.0
+        elif op in (">=", ">"):
+            if val >= target_val:
+                satisfied = True
+                penalty = 0.0
+            else:
+                err_norm = (target_val - val) / sc
+                satisfied = False
+                penalty = min(err_norm, 4.0) * 30.0
+        else:
+            satisfied = True
+            penalty = 0.0
+
+        if not satisfied:
+            all_satisfied = False
+
+        total_penalty += w * penalty
+
+        items.append({
+            "metric": metric,
+            "label": metric_names.get(metric, metric.upper()),
+            "achieved": round(val, 4 if metric in ("cl", "cd", "cm") else 2),
+            "target": round(target_val, 4 if metric in ("cl", "cd", "cm") else 2),
+            "operator": op,
+            "satisfied": satisfied,
+            "delta": round(delta, 4 if metric in ("cl", "cd", "cm") else 2),
+            "delta_pct": round(delta_pct, 2),
+            "weight": w,
+        })
+
+    avg_penalty = total_penalty / max(total_weights, 1.0)
+    overall_score = max(0.0, min(100.0, 100.0 - avg_penalty))
+
+    return {
+        "items": items,
+        "overall_score": round(overall_score, 1),
+        "all_satisfied": all_satisfied,
+    }
+
+
+def optimize_geometry(
+    surrogate_bundle,
+    objective="max_ld",
+    mode="objective",
+    targets=None,
+    reynolds=100000.0,
+    min_thickness=0.07,
+    max_thickness=0.18,
+    min_camber=0.00,
+    max_camber=0.12,
+    min_xt=0.15,
+    max_xt=0.50,
+    min_xc=0.15,
+    max_xc=0.65,
+    alpha_min=-2.0,
+    alpha_max=14.0,
+    fixed_alpha=None,
+    target_cl=0.8,
+    target_cl_min=0.3,
+):
+    """
+    Inverse-designs an airfoil using 8-Parameter CST optimization.
+    Design Variables: [CST_1, CST_2, CST_3, CST_4, CST_5, CST_6, CST_7, CST_8, Alpha]
+    """
+    normalized_targets = normalize_target_specs(targets) if mode == "targets" else {}
+
+    # CST bounds:
+    # CST 1..4: Lower surface weights (typically [-0.40, 0.15])
+    # CST 5..8: Upper surface weights (typically [0.08, 0.50])
+    alpha_bounds = (float(fixed_alpha), float(fixed_alpha)) if fixed_alpha is not None else (alpha_min, alpha_max)
+
+    bounds = [
+        (-0.35, 0.02),  # CST 1 (lower LE weight)
+        (-0.35, 0.12),  # CST 2 (lower mid weight)
+        (-0.25, 0.15),  # CST 3 (lower aft weight)
+        (-0.15, 0.25),  # CST 4 (lower TE weight)
+        ( 0.08, 0.35),  # CST 5 (upper LE weight)
+        ( 0.12, 0.45),  # CST 6 (upper mid weight)
+        ( 0.08, 0.40),  # CST 7 (upper aft weight)
+        ( 0.04, 0.35),  # CST 8 (upper TE weight)
+        alpha_bounds,   # Alpha
+    ]
+
+    scales = {
+        "cl": 0.10,
+        "cd": 0.002,
+        "cm": 0.02,
+        "ld": 5.0,
+        "endurance": 5.0,
+        "range_factor": 5.0,
+    }
+
+    has_cl_target = "cl" in normalized_targets
+    has_cd_target = "cd" in normalized_targets
+
+    def cost_function(p):
+        cst = p[:8]
+        a = p[8]
+
+        # 1. Physical viability check: Upper surface strictly above lower surface
+        # For Bernstein polynomials, CST_upper > CST_lower guarantees positive thickness everywhere.
+        if np.any(cst[4:8] <= cst[0:4]):
+            return 800.0 + np.sum(np.maximum(0.0, cst[0:4] - cst[4:8])) * 1000.0
+
+        # 2. Extract geometric thickness & camber metrics quickly
+        coords, _, _, _, m = generate_cst_coordinates(cst, n_points=40)
+        t_max = m["t_max"]
+        c_max = m["c_max"]
+
+        # Geometric boundary penalty
+        geo_penalty = 0.0
+        if t_max < min_thickness:
+            geo_penalty += 300.0 * ((min_thickness - t_max) / 0.01) ** 2
+        elif t_max > max_thickness:
+            geo_penalty += 300.0 * ((t_max - max_thickness) / 0.01) ** 2
+
+        if c_max < min_camber:
+            geo_penalty += 200.0 * ((min_camber - c_max) / 0.01) ** 2
+        elif c_max > max_camber:
+            geo_penalty += 200.0 * ((c_max - max_camber) / 0.01) ** 2
+
+        if geo_penalty > 100.0:
+            return 500.0 + geo_penalty
+
+        # 3. Aerodynamic evaluation via CST surrogate model
+        aero = predict_aerodynamics_cst(surrogate_bundle, cst, reynolds, a)
+        cl = aero["cl"]
+        cd = aero["cd"]
+        cm = aero["cm"]
+        ld = aero["ld"]
+        endurance = aero["endurance"]
+        range_factor = aero["range_factor"]
+
+        # === Mode 1: Multi-Target Requirements Matching ===
+        if mode == "targets":
+            total_loss = geo_penalty
+            for k, spec in normalized_targets.items():
+                val = aero[k]
+                tval = spec["value"]
+                op = spec["op"]
+                w = spec.get("weight", 1.0)
+                sc = scales.get(k, 1.0)
+                err = (val - tval) / sc
+
+                if op in ("=", "=="):
+                    total_loss += w * 100.0 * (err ** 2)
+                elif op in ("<=", "<"):
+                    if val > tval:
+                        total_loss += w * 200.0 * (err ** 2)
+                    else:
+                        total_loss += -0.1 * ((tval - val) / sc)
+                elif op in (">=", ">"):
+                    if val < tval:
+                        total_loss += w * 200.0 * (err ** 2)
+                    else:
+                        total_loss += -0.1 * ((val - tval) / sc)
+
+            if has_cl_target and not has_cd_target:
+                total_loss += 5.0 * (cd / scales["cd"])
+            elif has_cd_target and not has_cl_target:
+                total_loss -= 5.0 * (cl / scales["cl"])
+
+            return total_loss
+
+        # === Mode 2: Direct Objective Optimization ===
+        if objective == "max_cl":
+            return -cl + geo_penalty
+
+        elif objective == "max_ld":
+            if cl < 0.15:
+                return 100.0 - cl + geo_penalty
+            return -ld + geo_penalty
+
+        elif objective == "min_cd":
+            lift_penalty = max(0.0, target_cl_min - cl) * 50.0
+            return cd * 1000.0 + lift_penalty + geo_penalty
+
+        elif objective == "max_cd":
+            return -cd * 1000.0 + geo_penalty
+
+        elif objective == "max_endurance":
+            if cl < 0.15:
+                return 200.0 - cl + geo_penalty
+            return -endurance + geo_penalty
+
+        elif objective == "max_range":
+            if cl < 0.15:
+                return 200.0 - cl + geo_penalty
+            return -range_factor + geo_penalty
+
+        elif objective == "min_cm":
+            lift_penalty = max(0.0, 0.25 - cl) * 20.0
+            return abs(cm) * 100.0 + cd * 50.0 + lift_penalty + geo_penalty
+
+        elif objective == "target_cl":
+            cl_penalty = 80.0 * ((cl - target_cl) ** 2)
+            return cd * 1000.0 + cl_penalty + geo_penalty
+
+        return -ld + geo_penalty
+
+    # Global Differential Evolution on 8 CST parameters + Alpha
+    result = differential_evolution(
+        cost_function,
+        bounds,
+        strategy="best1bin",
+        maxiter=45,
+        popsize=12,
+        tol=1e-5,
+        mutation=(0.5, 1.0),
+        recombination=0.8,
+        seed=42,
+    )
+
+    opt_p = result.x
+
+    # Local Refinement
+    try:
+        refine = minimize(
+            cost_function,
+            opt_p,
+            bounds=bounds,
+            method="L-BFGS-B",
+            options={"maxiter": 50, "ftol": 1e-6},
+        )
+        if refine.fun < result.fun:
+            opt_p = refine.x
+    except Exception:
+        pass
+
+    cst_opt = opt_p[:8].tolist()
+    a_opt = float(opt_p[8])
+
+    coords, x_grid, yc, yt, geo_metrics = generate_cst_coordinates(cst_opt, n_points=160)
+    aero_opt = predict_aerodynamics_cst(surrogate_bundle, cst_opt, reynolds, a_opt)
+
+    compliance = evaluate_target_compliance(normalized_targets, aero_opt) if mode == "targets" else None
+
+    return {
+        "mode": mode,
+        "targets": normalized_targets if mode == "targets" else {},
+        "compliance": compliance,
+        "cst_coefficients": [round(float(c), 5) for c in cst_opt],
+        "cst_lower": [round(float(c), 5) for c in cst_opt[0:4]],
+        "cst_upper": [round(float(c), 5) for c in cst_opt[4:8]],
+        "t_max": float(geo_metrics["t_max"]),
+        "x_t": float(geo_metrics["x_t"]),
+        "c_max": float(geo_metrics["c_max"]),
+        "x_c": float(geo_metrics["x_c"]),
+        "r_le": float(geo_metrics["r_le"]),
+        "alpha": float(a_opt),
+        "Cl": float(aero_opt["cl"]),
+        "Cd": float(aero_opt["cd"]),
+        "Cm": float(aero_opt["cm"]),
+        "L/D": float(aero_opt["ld"]),
+        "endurance": float(aero_opt["endurance"]),
+        "range_factor": float(aero_opt["range_factor"]),
+        "reynolds": float(reynolds),
+        "objective": objective if mode != "targets" else "multi_target_inverse",
+    }
+
+
+def plot_optimization_results(opt_res, surrogate_bundle, polar_df, save_path="airfoil_performance.png"):
+    """
+    Generates a professional 5-panel analytical visualization:
+      1. Airfoil Cross-Section Geometry (with 8 CST Bernstein coefficients)
+      2. Lift Polar (Cl vs Alpha)
+      3. Drag Polar (Cd vs Alpha)
+      4. Aerodynamic Efficiency (L/D vs Alpha)
+      5. Lilienthal Drag Polar (Cl vs Cd)
+    """
+    cst_coeffs = opt_res.get("cst_coefficients")
+    coords, x_chord, yc, _, _ = generate_cst_coordinates(cst_coeffs, n_points=160)
+
+    alphas = polar_df["alpha"].values
+    cls = polar_df["cl"].values
+    cds = polar_df["cd"].values
+    lds = polar_df["ld"].values
+
+    targets = opt_res.get("targets", {})
+    mode = opt_res.get("mode", "objective")
+
+    fig = plt.figure(figsize=(15, 9), dpi=150)
+    gs = fig.add_gridspec(2, 4, height_ratios=[1.1, 1.0], hspace=0.35, wspace=0.28)
+
+    title_mode = "Target Requirements Spec" if mode == "targets" else opt_res['objective'].upper()
+
+    # 1. Airfoil Cross-Section Geometry
+    ax_geo = fig.add_subplot(gs[0, :])
+    ax_geo.plot(coords[:, 0], coords[:, 1], "navy", lw=2.5, label="Optimized CST Airfoil Surface")
+    ax_geo.plot(x_chord, yc, "crimson", ls="--", lw=1.8, label=f"Mean Camber Line ({opt_res['c_max']*100:.1f}%)")
+    ax_geo.fill(coords[:, 0], coords[:, 1], color="deepskyblue", alpha=0.25)
+    ax_geo.axvline(opt_res["x_t"], color="gray", ls=":", alpha=0.7)
+
+    cst_str_lower = f"Lower CST: [{', '.join(f'{w:+.3f}' for w in opt_res['cst_lower'])}]"
+    cst_str_upper = f"Upper CST: [{', '.join(f'{w:+.3f}' for w in opt_res['cst_upper'])}]"
+
+    ax_geo.text(
+        0.02,
+        0.18,
+        f"CST Parameterization (Order 3 Bernstein):\n{cst_str_upper}\n{cst_str_lower}",
+        fontsize=8.5,
+        color="darkslategray",
+        bbox=dict(boxstyle="round,pad=0.4", fc="white", ec="teal", alpha=0.9),
+    )
+    ax_geo.text(
+        opt_res["x_t"] + 0.02,
+        -opt_res["t_max"] * 0.7,
+        f" Max t/c: {opt_res['t_max']*100:.1f}%\n @ {opt_res['x_t']*100:.1f}% c",
+        fontsize=9,
+        color="darkblue",
+    )
+    ax_geo.set_aspect("equal", adjustable="datalim")
+    ax_geo.set_xlim(-0.02, 1.02)
+    ax_geo.set_xlabel("Chordwise Position ($x / c$)", fontsize=11, fontweight="bold")
+    ax_geo.set_ylabel("Thickness / Camber ($y / c$)", fontsize=11, fontweight="bold")
+    ax_geo.set_title(
+        f"CST-8 Airfoil Geometry [{title_mode}] | "
+        f"t/c = {opt_res['t_max']*100:.2f}% @ {opt_res['x_t']*100:.1f}% c  |  "
+        f"Camber = {opt_res['c_max']*100:.2f}% @ {opt_res['x_c']*100:.1f}% c",
+        fontsize=13,
+        fontweight="bold",
+        pad=10,
+    )
+    ax_geo.grid(True, alpha=0.3, linestyle="--")
+    ax_geo.legend(loc="upper right", frameon=True)
+
+    # 2. Lift Curve
+    ax_cl = fig.add_subplot(gs[1, 0])
+    ax_cl.plot(alphas, cls, color="firebrick", lw=2.2, label="AI Polar")
+    ax_cl.scatter([opt_res["alpha"]], [opt_res["Cl"]], color="black", s=90, zorder=6, label=f"Design Cl={opt_res['Cl']:.3f}")
+    if "cl" in targets:
+        tcl = targets["cl"]["value"]
+        top = targets["cl"]["op"]
+        ax_cl.axhline(tcl, color="darkorange", ls="--", lw=1.8, label=f"Target: {top} {tcl:.2f}")
+    ax_cl.set_xlabel(r"Angle of Attack $\alpha$ (deg)", fontsize=10)
+    ax_cl.set_ylabel(r"Lift Coefficient $C_l$", fontsize=10)
+    ax_cl.set_title(r"Lift Curve ($C_l$ vs $\alpha$)", fontsize=11, fontweight="bold")
+    ax_cl.grid(True, alpha=0.3)
+    ax_cl.legend(loc="upper left", fontsize=8.0)
+
+    # 3. Drag Curve
+    ax_cd = fig.add_subplot(gs[1, 1])
+    ax_cd.plot(alphas, cds, color="royalblue", lw=2.2, label="AI Polar")
+    ax_cd.scatter([opt_res["alpha"]], [opt_res["Cd"]], color="black", s=90, zorder=6, label=f"Design Cd={opt_res['Cd']:.4f}")
+    if "cd" in targets:
+        tcd = targets["cd"]["value"]
+        top = targets["cd"]["op"]
+        ax_cd.axhline(tcd, color="darkorange", ls="--", lw=1.8, label=f"Target: {top} {tcd:.4f}")
+    ax_cd.set_xlabel(r"Angle of Attack $\alpha$ (deg)", fontsize=10)
+    ax_cd.set_ylabel(r"Drag Coefficient $C_d$", fontsize=10)
+    ax_cd.set_title(r"Drag Curve ($C_d$ vs $\alpha$)", fontsize=11, fontweight="bold")
+    ax_cd.grid(True, alpha=0.3)
+    ax_cd.legend(loc="upper left", fontsize=8.0)
+
+    # 4. Aerodynamic Efficiency
+    ax_ld = fig.add_subplot(gs[1, 2])
+    ax_ld.plot(alphas, lds, color="forestgreen", lw=2.2, label="AI Polar")
+    ax_ld.scatter([opt_res["alpha"]], [opt_res["L/D"]], color="black", s=90, zorder=6, label=f"Design L/D={opt_res['L/D']:.1f}")
+    if "ld" in targets:
+        tld = targets["ld"]["value"]
+        top = targets["ld"]["op"]
+        ax_ld.axhline(tld, color="darkorange", ls="--", lw=1.8, label=f"Target: {top} {tld:.1f}")
+    ax_ld.set_xlabel(r"Angle of Attack $\alpha$ (deg)", fontsize=10)
+    ax_ld.set_ylabel(r"Lift-to-Drag Ratio $L/D$", fontsize=10)
+    ax_ld.set_title(r"Efficiency ($L/D$ vs $\alpha$)", fontsize=11, fontweight="bold")
+    ax_ld.grid(True, alpha=0.3)
+    ax_ld.legend(loc="upper left", fontsize=8.0)
+
+    # 5. Lilienthal Drag Polar
+    ax_polar = fig.add_subplot(gs[1, 3])
+    ax_polar.plot(cds, cls, color="darkviolet", lw=2.2, label="Drag Polar")
+    ax_polar.scatter([opt_res["Cd"]], [opt_res["Cl"]], color="black", s=90, zorder=6, label="Design Point")
+    if "cl" in targets and "cd" in targets:
+        ax_polar.scatter(
+            [targets["cd"]["value"]],
+            [targets["cl"]["value"]],
+            color="darkorange",
+            marker="*",
+            s=160,
+            zorder=7,
+            label="Target Goal",
+        )
+    ax_polar.set_xlabel(r"Drag Coefficient $C_d$", fontsize=10)
+    ax_polar.set_ylabel(r"Lift Coefficient $C_l$", fontsize=10)
+    ax_polar.set_title(r"Drag Polar ($C_l$ vs $C_d$)", fontsize=11, fontweight="bold")
+    ax_polar.grid(True, alpha=0.3)
+    ax_polar.legend(loc="lower right", fontsize=8.0)
+
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+def save_structured_run_outputs(opt_res, surrogate_bundle, run_dir=None, design_name=None):
+    """
+    Saves complete artifacts for an optimization run:
+      1. airfoil.dat
+      2. airfoil_performance.png
+      3. design_summary.json (including 8 CST coefficients)
+      4. polar_data.csv
+      5. report.txt
+    """
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    mode = opt_res.get("mode", "objective")
+    targets = opt_res.get("targets", {})
+    compliance = opt_res.get("compliance")
+
+    if run_dir is None:
+        name_tag = (
+            design_name.replace(" ", "_")
+            if design_name
+            else (f"TargetSpec_{timestamp}" if mode == "targets" else f"{opt_res['objective'].upper()}_{timestamp}")
+        )
+        run_name = f"run_{timestamp}_{name_tag}"
+        run_dir = os.path.join(OUTPUTS_DIR, run_name)
+
+    os.makedirs(run_dir, exist_ok=True)
+
+    cst_coeffs = opt_res["cst_coefficients"]
+    coords, _, _, _, _ = generate_cst_coordinates(cst_coeffs, n_points=160)
+
+    # 1. Selig .dat coordinate file
+    dat_path = os.path.join(run_dir, "airfoil.dat")
+    airfoil_label = f"AI-CST-Airfoil [{design_name or (name_tag.upper())}] (Re={opt_res['reynolds']:,.0f})"
+    save_selig_dat_file(coords, airfoil_label, filepath=dat_path)
+
+    # 2. Polar sweep data CSV
+    polar_df = compute_polar_sweep(
+        surrogate_bundle,
+        cst_coeffs,
+        opt_res["reynolds"],
+    )
+    csv_path = os.path.join(run_dir, "polar_data.csv")
+    polar_df.to_csv(csv_path, index=False)
+
+    # 3. 5-panel analytical plot PNG
+    plot_path = os.path.join(run_dir, "airfoil_performance.png")
+    plot_optimization_results(opt_res, surrogate_bundle, polar_df, save_path=plot_path)
+
+    # 4. JSON Summary
+    summary_data = {
+        "design_name": design_name or (f"Airfoil_TargetSpec" if mode == "targets" else f"Airfoil_{opt_res['objective'].upper()}"),
+        "timestamp": timestamp,
+        "mode": mode,
+        "objective": opt_res["objective"],
+        "targets": targets,
+        "compliance": compliance,
+        "reynolds": opt_res["reynolds"],
+        "cst_parameterization": {
+            "method": "Class-Shape Transformation (CST)",
+            "order": 3,
+            "cst_1_lower_0": opt_res["cst_coefficients"][0],
+            "cst_2_lower_1": opt_res["cst_coefficients"][1],
+            "cst_3_lower_2": opt_res["cst_coefficients"][2],
+            "cst_4_lower_3": opt_res["cst_coefficients"][3],
+            "cst_5_upper_0": opt_res["cst_coefficients"][4],
+            "cst_6_upper_1": opt_res["cst_coefficients"][5],
+            "cst_7_upper_2": opt_res["cst_coefficients"][6],
+            "cst_8_upper_3": opt_res["cst_coefficients"][7],
+            "cst_all": opt_res["cst_coefficients"],
+        },
+        "geometry": {
+            "max_thickness_ratio": opt_res["t_max"],
+            "max_thickness_percent": round(opt_res["t_max"] * 100, 2),
+            "thickness_loc_chord_ratio": opt_res["x_t"],
+            "thickness_loc_chord_percent": round(opt_res["x_t"] * 100, 1),
+            "max_camber_ratio": opt_res["c_max"],
+            "max_camber_percent": round(opt_res["c_max"] * 100, 2),
+            "camber_loc_chord_ratio": opt_res["x_c"],
+            "camber_loc_chord_percent": round(opt_res["x_c"] * 100, 1),
+        },
+        "performance": {
+            "optimal_alpha_deg": round(opt_res["alpha"], 2),
+            "lift_cl": round(opt_res["Cl"], 4),
+            "drag_cd": round(opt_res["Cd"], 4),
+            "moment_cm": round(opt_res["Cm"], 4),
+            "efficiency_ld": round(opt_res["L/D"], 2),
+            "loiter_endurance_factor": round(opt_res["endurance"], 2),
+            "range_cruise_factor": round(opt_res["range_factor"], 2),
+        },
+        "files": {
+            "dat_file": "airfoil.dat",
+            "plot_file": "airfoil_performance.png",
+            "polar_csv": "polar_data.csv",
+            "report_txt": "report.txt",
+        },
+    }
+    json_path = os.path.join(run_dir, "design_summary.json")
+    with open(json_path, "w") as f:
+        json.dump(summary_data, f, indent=2)
+
+    # 5. Formatted Report TXT
+    cst_sec = f"""----------------------------------------------------------
+8-PARAMETER CST GEOMETRY WEIGHTS (Class-Shape Transformation):
+  Lower Surface (CST 1..4): [{', '.join(f'{w:+.4f}' for w in opt_res['cst_lower'])}]
+  Upper Surface (CST 5..8): [{', '.join(f'{w:+.4f}' for w in opt_res['cst_upper'])}]
+  Formula: zeta(psi) = sqrt(psi) * (1 - psi) * sum(A_i * B_{{i,3}}(psi))
+"""
+    target_section = ""
+    if mode == "targets" and compliance:
+        target_section = f"""----------------------------------------------------------
+TARGET REQUIREMENT COMPLIANCE & VERIFICATION:
+Overall Spec Match Score : {compliance['overall_score']:.1f}% ({'ALL SATISFIED' if compliance['all_satisfied'] else 'PARTIAL / FEASIBLE'})
+"""
+        for it in compliance.get("items", []):
+            status_tag = "MATCHED" if it["satisfied"] else "BEST EFFORT"
+            target_section += (
+                f"  * {it['label']:<26}: Target {it['operator']} {it['target']:<7} | "
+                f"Achieved: {it['achieved']:<7} ({it['delta_pct']:+6.2f}%) [{status_tag}]\n"
+            )
+
+    report_text = f"""==========================================================
+AERO-AI CST INVERSE AIRFOIL SYNTHESIS REPORT
+==========================================================
+Timestamp            : {timestamp}
+Design Profile Name  : {summary_data['design_name']}
+Optimization Mode    : {mode.upper()} ({opt_res['objective']})
+Operating Reynolds   : {opt_res['reynolds']:,.0f}
+Design Alpha         : {opt_res['alpha']:.2f} deg
+
+{cst_sec}
+----------------------------------------------------------
+DERIVED PHYSICAL SHAPE METRICS:
+  Max Thickness (t/c): {opt_res['t_max']*100:.2f}% (at {opt_res['x_t']*100:.1f}% chord)
+  Max Camber (c/c)   : {opt_res['c_max']*100:.2f}% (at {opt_res['x_c']*100:.1f}% chord)
+
+----------------------------------------------------------
+AERODYNAMIC PERFORMANCE AT DESIGN POINT:
+  Lift Coefficient (Cl)         : {opt_res['Cl']:.4f}
+  Drag Coefficient (Cd)         : {opt_res['Cd']:.4f}
+  Quarter-Chord Moment (Cm)     : {opt_res['Cm']:.4f}
+  Aerodynamic Efficiency (L/D)  : {opt_res['L/D']:.2f}
+  Loiter Factor (Cl^1.5 / Cd)   : {opt_res['endurance']:.2f}
+  Range Factor (Cl^0.5 / Cd)    : {opt_res['range_factor']:.2f}
+
+{target_section}
+----------------------------------------------------------
+OUTPUT ARTIFACTS GENERATED:
+  * Selig Coordinates : {os.path.abspath(dat_path)}
+  * Analytical Plot   : {os.path.abspath(plot_path)}
+  * Polar Sweep CSV   : {os.path.abspath(csv_path)}
+  * JSON Summary      : {os.path.abspath(json_path)}
+==========================================================
+"""
+    report_path = os.path.join(run_dir, "report.txt")
+    with open(report_path, "w") as f:
+        f.write(report_text)
+
+    return {
+        "run_dir": run_dir,
+        "dat_path": dat_path,
+        "plot_path": plot_path,
+        "csv_path": csv_path,
+        "json_path": json_path,
+        "report_path": report_path,
+        "summary": summary_data,
+        "report_text": report_text,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Aero-AI CST Airfoil Optimizer")
+    parser.add_argument("--mode", type=str, default="objective", choices=["objective", "targets"])
+    parser.add_argument("--objective", type=str, default="max_ld")
+    parser.add_argument("--target_cl", type=float, default=None)
+    parser.add_argument("--target_cd", type=float, default=None)
+    parser.add_argument("--target_ld", type=float, default=None)
+    parser.add_argument("--target_cm", type=float, default=None)
+    parser.add_argument("--reynolds", type=float, default=100000.0)
+    parser.add_argument("--min_thickness", type=float, default=0.07)
+    parser.add_argument("--max_thickness", type=float, default=0.18)
+    parser.add_argument("--min_camber", type=float, default=0.00)
+    parser.add_argument("--max_camber", type=float, default=0.12)
+    parser.add_argument("--alpha_min", type=float, default=-2.0)
+    parser.add_argument("--alpha_max", type=float, default=14.0)
+    parser.add_argument("--fixed_alpha", type=float, default=None)
+    parser.add_argument("--name", type=str, default=None)
+    parser.add_argument("--outdir", type=str, default=None)
+
+    args = parser.parse_args()
+
+    targets = {}
+    if args.target_cl is not None:
+        targets["cl"] = {"value": args.target_cl, "op": "=", "weight": 1.0}
+    if args.target_cd is not None:
+        targets["cd"] = {"value": args.target_cd, "op": "<=", "weight": 1.0}
+    if args.target_ld is not None:
+        targets["ld"] = {"value": args.target_ld, "op": ">=", "weight": 1.0}
+    if args.target_cm is not None:
+        targets["cm"] = {"value": args.target_cm, "op": "=", "weight": 1.0}
+
+    mode = "targets" if targets else args.mode
+
+    bundle = load_surrogate_bundle()
+
+    print(f"\nRunning AI Aerodynamic Optimization with 8-Parameter CST in [{mode.upper()}] mode...")
+    res = optimize_geometry(
+        bundle,
+        objective=args.objective,
+        mode=mode,
+        targets=targets,
+        reynolds=args.reynolds,
+        min_thickness=args.min_thickness,
+        max_thickness=args.max_thickness,
+        min_camber=args.min_camber,
+        max_camber=args.max_camber,
+        alpha_min=args.alpha_min,
+        alpha_max=args.alpha_max,
+        fixed_alpha=args.fixed_alpha,
+    )
+
+    outputs = save_structured_run_outputs(
+        res,
+        bundle,
+        run_dir=args.outdir,
+        design_name=args.name,
+    )
+
+    print(outputs["report_text"])
+
+
+if __name__ == "__main__":
+    main()

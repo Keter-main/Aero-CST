@@ -1,0 +1,74 @@
+{
+  "design_name": "Case15_Extreme_High_Lift_Limit",
+  "timestamp": "20261009_170315",
+  "mode": "targets",
+  "objective": "multi_target_inverse",
+  "targets": {
+    "cl": {
+      "value": 2.0,
+      "op": "=",
+      "weight": 1.5
+    },
+    "cd": {
+      "value": 0.03,
+      "op": "<=",
+      "weight": 1.0
+    }
+  },
+  "compliance": {
+    "items": [
+      {
+        "metric": "cl",
+        "label": "Lift Coefficient (Cl)",
+        "operator": "=",
+        "target": 2.0,
+        "achieved": 2.0003,
+        "delta": 0.0003,
+        "delta_pct": 0.01,
+        "satisfied": true,
+        "score": 100.0,
+        "weight": 1.5
+      },
+      {
+        "metric": "cd",
+        "label": "Drag Coefficient (Cd)",
+        "operator": "<=",
+        "target": 0.03,
+        "achieved": 0.0223,
+        "delta": -0.0077,
+        "delta_pct": -25.76,
+        "satisfied": true,
+        "score": 100.0,
+        "weight": 1.0
+      }
+    ],
+    "overall_score": 100.0,
+    "all_satisfied": true
+  },
+  "reynolds": 180000.0,
+  "geometry": {
+    "max_thickness_ratio": 0.15791740016310596,
+    "max_thickness_percent": 15.79,
+    "thickness_loc_chord_ratio": 0.16284891940205964,
+    "thickness_loc_chord_percent": 16.3,
+    "max_camber_ratio": 0.10168880748616677,
+    "max_camber_percent": 10.17,
+    "camber_loc_chord_ratio": 0.29431327059529494,
+    "camber_loc_chord_percent": 29.4
+  },
+  "performance": {
+    "optimal_alpha_deg": 11.6,
+    "lift_cl": 2.0003,
+    "drag_cd": 0.0223,
+    "moment_cm": -0.2578,
+    "efficiency_ld": 89.81,
+    "loiter_endurance_factor": 127.02,
+    "range_cruise_factor": 63.5
+  },
+  "files": {
+    "dat_file": "airfoil.dat",
+    "plot_file": "airfoil_performance.png",
+    "polar_csv": "polar_data.csv",
+    "report_txt": "report.txt"
+  }
+}
