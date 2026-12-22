@@ -70,8 +70,8 @@ The active surrogate (`models/airfoil_cst_surrogate.pkl`, `cst_surrogate_v2`) us
 
 ### 1. Clone & Install Dependencies
 ```bash
-git clone https://github.com/Keter-main/aero-ai-cst.git
-cd aero-ai-cst
+git clone https://github.com/Keter-main/Aero-CST.git
+cd Aero-CST
 pip install -r requirements.txt
 ```
 
