@@ -128,7 +128,7 @@ def predict_point_geometry(surrogate_bundle, t_max, x_t, c_max, x_c, reynolds, a
     """Predicts Cl, Cd, Cm for geometric shape parameters or 8-CST coefficients."""
     models = surrogate_bundle["models"]
 
-    if surrogate_bundle.get("model_type") == "cst_surrogate_v2":
+    if surrogate_bundle.get("model_type") in ("cst_surrogate_v2", "cst_surrogate_v3"):
         from src.train_cst_surrogate import engineer_cst_features
         from src.cst_airfoil import generate_cst_coordinates
         from src.optimize_airfoil import _generate_naca_coordinates, fit_cst_from_coordinates
@@ -145,7 +145,8 @@ def predict_point_geometry(surrogate_bundle, t_max, x_t, c_max, x_c, reynolds, a
         x_feat = engineer_features(t_max, x_t, c_max, x_c, reynolds, alpha)
 
     cl = float(models["cl"].predict(x_feat)[0])
-    cd = float(models["cd"].predict(x_feat)[0])
+    raw_cd = float(models["cd"].predict(x_feat)[0])
+    cd = float(np.exp(raw_cd)) if surrogate_bundle.get("log_cd", False) else raw_cd
     cm = float(models["cm"].predict(x_feat)[0])
     cd = max(cd, 0.0035)
 

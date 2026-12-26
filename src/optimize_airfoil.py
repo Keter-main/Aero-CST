@@ -48,6 +48,7 @@ if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.cst_airfoil import (
+    bernstein_basis_3,
     generate_cst_coordinates,
     fit_cst_from_coordinates,
     fit_cst_from_file,
@@ -55,6 +56,76 @@ from src.cst_airfoil import (
 )
 from src.paths import CST_SURROGATE_MODEL, GEOM_SURROGATE_MODEL, OUTPUTS_DIR
 from src.train_cst_surrogate import engineer_cst_features
+
+
+def _extract_mlp_specs(model):
+    """Extracts raw weights from a VotingRegressor of StandardScaler+MLPRegressor pipelines."""
+    if not hasattr(model, "estimators_"):
+        return None
+    specs = []
+    for est in model.estimators_:
+        steps = getattr(est, "named_steps", None)
+        if not steps or "standardscaler" not in steps or "mlpregressor" not in steps:
+            return None
+        scaler = steps["standardscaler"]
+        mlp = steps["mlpregressor"]
+        specs.append((
+            np.asarray(scaler.mean_, dtype=float),
+            np.asarray(scaler.scale_, dtype=float),
+            [np.asarray(w, dtype=float) for w in mlp.coefs_],
+            [np.asarray(b, dtype=float) for b in mlp.intercepts_],
+            mlp.activation,
+        ))
+    return specs
+
+
+def _fast_mlp_forward(specs, feat_2d):
+    """Vectorized NumPy forward pass averaged across bagged MLP estimators."""
+    acc = None
+    for mean, scale, coefs, intercepts, act in specs:
+        z = (feat_2d - mean) / scale
+        n_layers = len(coefs)
+        for idx in range(n_layers):
+            z = z @ coefs[idx] + intercepts[idx]
+            if idx < n_layers - 1:
+                if act == "tanh":
+                    z = np.tanh(z)
+                elif act == "relu":
+                    z = np.maximum(z, 0.0)
+        pred = z.ravel()
+        acc = pred if acc is None else (acc + pred)
+    return acc / len(specs)
+
+
+def _get_fast_cache(surrogate_bundle):
+    """Caches extracted MLP weights in memory on the surrogate bundle dict."""
+    cache = surrogate_bundle.get("_fast_cache")
+    if cache is None:
+        cache = {}
+        for target_name, model in surrogate_bundle["models"].items():
+            cache[target_name] = _extract_mlp_specs(model)
+        surrogate_bundle["_fast_cache"] = cache
+    return cache
+
+
+def _predict_batch_cst(surrogate_bundle, cst_matrix, reynolds_arr, alpha_arr):
+    """Batch prediction of (cl, cd, cm) supporting both CST-v3 (log_cd + MLP) and legacy bundles."""
+    feat = engineer_cst_features(cst_matrix, reynolds_arr, alpha_arr)
+    models = surrogate_bundle["models"]
+    cache = _get_fast_cache(surrogate_bundle)
+
+    out = {}
+    for target_name in ("cl", "cd", "cm"):
+        specs = cache.get(target_name)
+        if specs is not None:
+            out[target_name] = _fast_mlp_forward(specs, feat)
+        else:
+            out[target_name] = np.asarray(models[target_name].predict(feat), dtype=float)
+
+    if surrogate_bundle.get("log_cd", False):
+        out["cd"] = np.exp(out["cd"])
+    out["cd"] = np.maximum(out["cd"], 0.0035)
+    return out["cl"], out["cd"], out["cm"]
 
 
 def load_surrogate_bundle(bundle_path=None):
@@ -77,16 +148,11 @@ def predict_aerodynamics_cst(surrogate_bundle, cst_coeffs, reynolds, alpha):
     Evaluates Cl, Cd, Cm, L/D, Endurance, and Range factors for
     an 8-parameter CST airfoil and flight condition.
     """
-    models = surrogate_bundle["models"]
     cst_matrix = np.asarray(cst_coeffs, dtype=float).reshape(1, 8)
-    feat = engineer_cst_features(cst_matrix, [reynolds], [alpha])
-
-    cl = float(models["cl"].predict(feat)[0])
-    cd = float(models["cd"].predict(feat)[0])
-    cm = float(models["cm"].predict(feat)[0])
-
-    # Physical lower bound on profile drag for low-Re viscous flow
-    cd = max(cd, 0.0035)
+    cl_arr, cd_arr, cm_arr = _predict_batch_cst(surrogate_bundle, cst_matrix, [reynolds], [alpha])
+    cl = float(cl_arr[0])
+    cd = float(cd_arr[0])
+    cm = float(cm_arr[0])
 
     ld = cl / cd if cd > 0 else 0.0
     endurance = (cl**1.5) / cd if (cl > 0 and cd > 0) else 0.0
@@ -195,23 +261,31 @@ def generate_airfoil_coordinates(*args, **kwargs):
 
 def compute_polar_sweep(surrogate_bundle, cst_coeffs, reynolds, alpha_min=-4.0, alpha_max=15.0, n_points=39):
     """Computes a continuous polar sweep DataFrame for the given CST geometry."""
-    # If legacy 4 parameters passed as cst_coeffs tuple:
     if hasattr(cst_coeffs, "__len__") and len(cst_coeffs) == 4:
         coords, _, _, _ = _generate_naca_coordinates(*cst_coeffs)
         cst_coeffs = fit_cst_from_coordinates(coords)
 
     alphas = np.linspace(alpha_min, alpha_max, n_points)
+    cst_matrix = np.tile(np.asarray(cst_coeffs, dtype=float).reshape(1, 8), (n_points, 1))
+    re_arr = np.full(n_points, float(reynolds))
+    cl_arr, cd_arr, cm_arr = _predict_batch_cst(surrogate_bundle, cst_matrix, re_arr, alphas)
+
     rows = []
-    for a in alphas:
-        aero = predict_aerodynamics_cst(surrogate_bundle, cst_coeffs, reynolds, a)
+    for i, a in enumerate(alphas):
+        cl = float(cl_arr[i])
+        cd = float(cd_arr[i])
+        cm = float(cm_arr[i])
+        ld = cl / cd if cd > 0 else 0.0
+        endurance = (cl**1.5) / cd if (cl > 0 and cd > 0) else 0.0
+        range_factor = (cl**0.5) / cd if (cl > 0 and cd > 0) else 0.0
         rows.append({
             "alpha": float(round(a, 2)),
-            "cl": float(aero["cl"]),
-            "cd": float(aero["cd"]),
-            "cm": float(aero["cm"]),
-            "ld": float(aero["ld"]),
-            "endurance": float(aero["endurance"]),
-            "range_factor": float(aero["range_factor"]),
+            "cl": cl,
+            "cd": cd,
+            "cm": cm,
+            "ld": ld,
+            "endurance": endurance,
+            "range_factor": range_factor,
         })
     return pd.DataFrame(rows)
 
@@ -374,23 +448,33 @@ def optimize_geometry(
     Design Variables: [CST_1, CST_2, CST_3, CST_4, CST_5, CST_6, CST_7, CST_8, Alpha]
     """
     normalized_targets = normalize_target_specs(targets) if mode == "targets" else {}
-
-    # CST bounds:
-    # CST 1..4: Lower surface weights (typically [-0.40, 0.15])
-    # CST 5..8: Upper surface weights (typically [0.08, 0.50])
     alpha_bounds = (float(fixed_alpha), float(fixed_alpha)) if fixed_alpha is not None else (alpha_min, alpha_max)
 
-    bounds = [
-        (-0.35, 0.02),  # CST 1 (lower LE weight)
-        (-0.35, 0.12),  # CST 2 (lower mid weight)
-        (-0.25, 0.15),  # CST 3 (lower aft weight)
-        (-0.15, 0.25),  # CST 4 (lower TE weight)
-        ( 0.08, 0.35),  # CST 5 (upper LE weight)
-        ( 0.12, 0.45),  # CST 6 (upper mid weight)
-        ( 0.08, 0.40),  # CST 7 (upper aft weight)
-        ( 0.04, 0.35),  # CST 8 (upper TE weight)
-        alpha_bounds,   # Alpha
+    # Use data-driven CST bounds from clean UIUC airfoils when available
+    default_cst_bounds = [
+        (-0.24, 0.05),  # CST 1 (lower LE weight)
+        (-0.28, 0.22),  # CST 2 (lower mid weight)
+        (-0.20, 0.14),  # CST 3 (lower aft weight)
+        (-0.22, 0.45),  # CST 4 (lower TE weight)
+        ( 0.07, 0.32),  # CST 5 (upper LE weight)
+        ( 0.08, 0.50),  # CST 6 (upper mid weight)
+        ( 0.06, 0.40),  # CST 7 (upper aft weight)
+        (-0.04, 0.50),  # CST 8 (upper TE weight)
     ]
+    cst_bounds = surrogate_bundle.get("cst_bounds", default_cst_bounds)
+    bounds = list(cst_bounds) + [alpha_bounds]
+
+    # Precompute cosine-spaced CST design matrix for ultra-fast surface & curvature checks
+    n_chk = 48
+    beta_chk = np.linspace(0.0, np.pi, n_chk)
+    x_chk = 0.5 * (1.0 - np.cos(beta_chk))
+    c_chk = np.sqrt(x_chk) * (1.0 - x_chk)
+    b0, b1, b2, b3 = bernstein_basis_3(x_chk)
+    M_chk = np.column_stack([c_chk * b0, c_chk * b1, c_chk * b2, c_chk * b3])
+
+    cst_manifold = surrogate_bundle.get("cst_manifold")
+    cst_mean = surrogate_bundle.get("cst_mean")
+    cst_cov_inv = surrogate_bundle.get("cst_cov_inv")
 
     scales = {
         "cl": 0.10,
@@ -404,36 +488,81 @@ def optimize_geometry(
     has_cl_target = "cl" in normalized_targets
     has_cd_target = "cd" in normalized_targets
 
+    def _count_turns(y_arr, eps=5e-4):
+        diffs = np.diff(y_arr)
+        # Ignore tiny numerical plateaus so smooth curves aren't miscounted
+        sig = np.sign(np.where(np.abs(diffs) > eps, diffs, 0.0))
+        nz = sig[sig != 0]
+        if len(nz) <= 1:
+            return 0
+        return int(np.sum(nz[1:] != nz[:-1]))
+
     def cost_function(p):
         cst = p[:8]
         a = p[8]
 
-        # 1. Physical viability check: Upper surface strictly above lower surface
-        # For Bernstein polynomials, CST_upper > CST_lower guarantees positive thickness everywhere.
-        if np.any(cst[4:8] <= cst[0:4]):
-            return 800.0 + np.sum(np.maximum(0.0, cst[0:4] - cst[4:8])) * 1000.0
+        # 1. Fast surface reconstruction
+        yl = M_chk @ cst[0:4]
+        yu = M_chk @ cst[4:8]
+        yt = yu - yl
+        yc = 0.5 * (yu + yl)
 
-        # 2. Extract geometric thickness & camber metrics quickly
-        coords, _, _, _, m = generate_cst_coordinates(cst, n_points=40)
-        t_max = m["t_max"]
-        c_max = m["c_max"]
+        # Positive interior thickness (no self-intersection; real sharp-TE airfoils taper near x=0 and x=1)
+        min_yt_all = float(np.min(yt[1:-1]))
+        min_yt_mid = float(np.min(yt[8:-8]))
+        if min_yt_all <= 1e-5:
+            return 1000.0 + (1e-4 - min_yt_all) * 10000.0
+        if min_yt_mid <= 0.004:
+            return 900.0 + (0.004 - min_yt_mid) * 5000.0
 
-        # Geometric boundary penalty
+        t_max = float(np.max(yt))
+        c_max = float(np.max(yc))
+
+        # 2. Geometric envelope constraints (thickness & camber)
         geo_penalty = 0.0
         if t_max < min_thickness:
-            geo_penalty += 300.0 * ((min_thickness - t_max) / 0.01) ** 2
+            geo_penalty += 400.0 * ((min_thickness - t_max) / 0.01) ** 2
         elif t_max > max_thickness:
-            geo_penalty += 300.0 * ((t_max - max_thickness) / 0.01) ** 2
+            geo_penalty += 400.0 * ((t_max - max_thickness) / 0.01) ** 2
 
         if c_max < min_camber:
-            geo_penalty += 200.0 * ((min_camber - c_max) / 0.01) ** 2
+            geo_penalty += 250.0 * ((min_camber - c_max) / 0.01) ** 2
         elif c_max > max_camber:
-            geo_penalty += 200.0 * ((c_max - max_camber) / 0.01) ** 2
+            geo_penalty += 250.0 * ((c_max - max_camber) / 0.01) ** 2
 
-        if geo_penalty > 100.0:
-            return 500.0 + geo_penalty
+        # 3. Airfoil smoothness / anti-waviness checks
+        u_turns = _count_turns(yu)
+        l_turns = _count_turns(yl)
+        if u_turns > 1:
+            geo_penalty += 350.0 * (u_turns - 1)
+        if l_turns > 2:
+            geo_penalty += 350.0 * (l_turns - 2)
 
-        # 3. Aerodynamic evaluation via CST surrogate model
+        # Penalize oscillating CST Bernstein weights (2nd differences)
+        d2_l = float(np.max(np.abs(cst[2:4] - 2.0 * cst[1:3] + cst[0:2])))
+        d2_u = float(np.max(np.abs(cst[6:8] - 2.0 * cst[5:7] + cst[4:6])))
+        if d2_l > 0.42:
+            geo_penalty += 150.0 * ((d2_l - 0.42) / 0.1) ** 2
+        if d2_u > 0.42:
+            geo_penalty += 150.0 * ((d2_u - 0.42) / 0.1) ** 2
+
+        # 4. In-distribution airfoil manifold regularization (prevents non-airfoil extrapolation)
+        if cst_manifold is not None and cst_mean is not None and cst_cov_inv is not None:
+            diff = cst - cst_mean
+            mahal = float(np.sqrt(max(0.0, diff @ cst_cov_inv @ diff)))
+            dists = np.linalg.norm(cst_manifold - cst, axis=1)
+            nn_dist = float(np.min(dists))
+            if mahal > 3.5:
+                geo_penalty += 80.0 * ((mahal - 3.5) ** 2)
+            if nn_dist > 0.14:
+                geo_penalty += 250.0 * (((nn_dist - 0.14) / 0.05) ** 2)
+            # Mild tie-breaker keeping shapes well-supported by training manifold
+            geo_penalty += 0.25 * max(0.0, mahal - 1.5) ** 2
+
+        if geo_penalty > 400.0:
+            return 600.0 + geo_penalty
+
+        # 5. Aerodynamic evaluation via smooth CST surrogate model
         aero = predict_aerodynamics_cst(surrogate_bundle, cst, reynolds, a)
         cl = aero["cl"]
         cd = aero["cd"]
@@ -509,34 +638,99 @@ def optimize_geometry(
 
         return -ld + geo_penalty
 
+    # Build a smart seeded initial population from real UIUC CST airfoils inside/near the structural envelope
+    rng = np.random.default_rng(42)
+    b_low = np.array([b[0] for b in bounds], dtype=float)
+    b_high = np.array([b[1] for b in bounds], dtype=float)
+
+    if cst_manifold is not None and len(cst_manifold) > 0:
+        t_arr = surrogate_bundle.get("cst_t_max")
+        c_arr = surrogate_bundle.get("cst_c_max")
+        if t_arr is not None and c_arr is not None:
+            valid_mask = (
+                (t_arr >= min_thickness - 0.01) & (t_arr <= max_thickness + 0.01)
+                & (c_arr >= min_camber - 0.01) & (c_arr <= max_camber + 0.01)
+            )
+            seeds = cst_manifold[valid_mask] if np.sum(valid_mask) >= 5 else cst_manifold
+        else:
+            seeds = cst_manifold
+
+        # Quickly screen each valid seed airfoil across candidate alphas to find optimal starting attitudes
+        a_lo, a_hi = alpha_bounds
+        alpha_grid = np.array([a_lo]) if a_lo == a_hi else np.linspace(max(a_lo, -1.0), min(a_hi, 14.0), 16)
+        best_seed_rows = []
+        for s_cst in seeds:
+            best_row = None
+            best_val = float("inf")
+            for a_cand in alpha_grid:
+                cand = np.clip(np.append(s_cst, a_cand), b_low, b_high)
+                val = cost_function(cand)
+                if val < best_val:
+                    best_val = val
+                    best_row = cand
+            best_seed_rows.append((best_val, best_row))
+        best_seed_rows.sort(key=lambda x: x[0])
+
+        pop_size = 90
+        init_rows = [row for _, row in best_seed_rows[: min(len(best_seed_rows), pop_size // 2)]]
+        top_seeds = [row for _, row in best_seed_rows[: max(5, min(15, len(best_seed_rows)))]]
+
+        while len(init_rows) < pop_size:
+            if len(init_rows) < (pop_size * 3) // 4:
+                # Convex blend of two top-performing real airfoils
+                r1 = top_seeds[int(rng.integers(0, len(top_seeds)))]
+                r2 = top_seeds[int(rng.integers(0, len(top_seeds)))]
+                w = rng.uniform(0.15, 0.85)
+                row = w * r1 + (1.0 - w) * r2
+            else:
+                # Smooth perturbation around a top-performing real airfoil
+                base = top_seeds[int(rng.integers(0, len(top_seeds)))].copy()
+                base[:8] += rng.normal(0.0, 0.02, size=8)
+                if a_lo < a_hi:
+                    base[8] += rng.normal(0.0, 0.8)
+                row = base
+            init_rows.append(np.clip(row, b_low, b_high))
+        init_arg = np.array(init_rows, dtype=float)
+    else:
+        init_arg = "latinhypercube"
+
     # Global Differential Evolution on 8 CST parameters + Alpha
     result = differential_evolution(
         cost_function,
         bounds,
+        init=init_arg,
         strategy="best1bin",
-        maxiter=45,
-        popsize=12,
-        tol=1e-5,
+        maxiter=70,
+        popsize=10,
+        tol=1e-6,
+        atol=1e-6,
         mutation=(0.5, 1.0),
         recombination=0.8,
+        polish=False,
         seed=42,
     )
 
     opt_p = result.x
+    best_cost = result.fun
 
-    # Local Refinement
-    try:
-        refine = minimize(
-            cost_function,
-            opt_p,
-            bounds=bounds,
-            method="L-BFGS-B",
-            options={"maxiter": 50, "ftol": 1e-6},
-        )
-        if refine.fun < result.fun:
-            opt_p = refine.x
-    except Exception:
-        pass
+    # Smooth Gradient Local Refinement (multi-start from DE winner + top screened seed)
+    candidates = [opt_p]
+    if isinstance(init_arg, np.ndarray) and len(init_arg) > 0:
+        candidates.append(init_arg[0])
+    for cand_p in candidates:
+        try:
+            refine = minimize(
+                cost_function,
+                cand_p,
+                bounds=bounds,
+                method="L-BFGS-B",
+                options={"maxiter": 70, "ftol": 1e-8},
+            )
+            if refine.fun < best_cost:
+                best_cost = refine.fun
+                opt_p = refine.x
+        except Exception:
+            pass
 
     cst_opt = opt_p[:8].tolist()
     a_opt = float(opt_p[8])
@@ -606,12 +800,14 @@ def plot_optimization_results(opt_res, surrogate_bundle, polar_df, save_path="ai
     cst_str_upper = f"Upper CST: [{', '.join(f'{w:+.3f}' for w in opt_res['cst_upper'])}]"
 
     ax_geo.text(
-        0.02,
-        0.18,
+        0.012,
+        0.95,
         f"CST Parameterization (Order 3 Bernstein):\n{cst_str_upper}\n{cst_str_lower}",
+        transform=ax_geo.transAxes,
+        va="top",
         fontsize=8.5,
         color="darkslategray",
-        bbox=dict(boxstyle="round,pad=0.4", fc="white", ec="teal", alpha=0.9),
+        bbox=dict(boxstyle="round,pad=0.4", fc="white", ec="teal", alpha=0.92),
     )
     ax_geo.text(
         opt_res["x_t"] + 0.02,

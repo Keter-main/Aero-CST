@@ -9,8 +9,8 @@ A machine learning surrogate and evolutionary inverse-design system for **low-Re
 ## Key Capabilities
 
 - **8-Parameter CST Geometry Engine (`src/cst_airfoil.py`)**: Represents arbitrary 2D airfoil upper and lower surfaces using 3rd-order Bernstein polynomials ($4$ lower + $4$ upper weights), guaranteeing smooth round leading edges and sharp trailing edges.
-- **Physics-Informed XGBoost Surrogates (`src/train_cst_surrogate.py`)**: Predicts lift ($C_l$), drag ($C_d$), and quarter-chord pitching moment ($C_m$) from 17 engineered features combining CST weights, Reynolds scaling ($\log_{10} Re$, $1/\sqrt{Re}$), incidence ($\alpha$, $\alpha^2$), and camber/thickness-incidence couplings.
-- **Global + Local Inverse Shape Optimizer (`src/optimize_airfoil.py`)**: Couples **Differential Evolution** with **L-BFGS-B** refinement to synthesize custom Selig `.dat` airfoils for single objectives (`max_ld`, `max_cl`, `min_cd`, `max_endurance`, `max_range`, `min_cm`, `target_cl`, `max_cd`) or multi-target constraints ($C_l, C_d, C_m, L/D$).
+- **Physics-Informed Smooth Neural Surrogates (`src/train_cst_surrogate.py`)**: Uses a 5-seed bagged ensemble of smooth `tanh` MLPs (`(128, 128, 64)`) trained on **clean, unmodified UIUC wind-tunnel configurations** (4,554 rows across 79 airfoils, excluding flapped/tripped/Gurney-flap runs). Predicts lift ($C_l$), log-drag ($\ln C_d \rightarrow C_d$), and quarter-chord pitching moment ($C_m$) from 17 engineered features combining CST weights, Reynolds scaling ($\log_{10} Re$, $1/\sqrt{Re}$), incidence ($\alpha$, $\alpha^2$), and camber/thickness-incidence couplings.
+- **Manifold-Constrained Inverse Shape Optimizer (`src/optimize_airfoil.py`)**: Couples **Differential Evolution** (seeded on valid UIUC airfoils) with smooth **L-BFGS-B** gradient refinement, enforcing surface smoothness (non-waviness) and Mahalanobis/nearest-neighbor manifold regularization so every synthesized `.dat` airfoil is physically realistic.
 - **Interactive FastAPI Web Studio (`app.py` + `web/static/`)**: Browser dashboard with mission presets, live 2D airfoil geometry & polar plotting, requirement compliance scoring, and downloadable `.dat`, `.csv`, `.json`, `.png`, and engineering reports.
 
 ---
@@ -40,10 +40,10 @@ A machine learning surrogate and evolutionary inverse-design system for **low-Re
 │       ├── airfoil_dataset.csv           # 37,949 raw parsed wind-tunnel rows (90 airfoils)
 │       ├── airfoil_polars_aligned.csv    # 6,747 aligned (Cl, Cd, Cm) polar rows (86 airfoils)
 │       ├── airfoil_features_geometry.csv # 6,251 rows with 4 geometric features (81 airfoils)
-│       └── airfoil_features_cst.csv      # 6,251 rows with 8 CST weights & physics features
+│       └── airfoil_features_cst.csv      # 4,554 clean rows with 8 CST weights & physics features
 ├── models/
-│   ├── airfoil_cst_surrogate.pkl         # Primary CST-8 XGBoost surrogate bundle
-│   ├── airfoil_geometry_surrogate.pkl    # Active geometry surrogate (CST-8 v2)
+│   ├── airfoil_cst_surrogate.pkl         # Primary CST-8 smooth MLP ensemble (cst_surrogate_v3)
+│   ├── airfoil_geometry_surrogate.pkl    # Active geometry surrogate (CST-8 v3)
 │   ├── airfoil_mlp_pipeline.pkl          # Baseline MLP (256-128-64) for named airfoils
 │   └── airfoil_xgboost_bundle.pkl        # Baseline XGBoost for named airfoils
 ├── web/
@@ -56,13 +56,13 @@ A machine learning surrogate and evolutionary inverse-design system for **low-Re
 
 ## Model Architecture & Performance
 
-The active surrogate (`models/airfoil_cst_surrogate.pkl`, `cst_surrogate_v2`) uses three dedicated `XGBRegressor` models evaluated via a **group-level 85/15 airfoil split** (testing generalization on completely unseen airfoils with zero angle-of-attack leakage):
+The active surrogate (`models/airfoil_cst_surrogate.pkl`, `cst_surrogate_v3`) is a **5-seed bagged ensemble (`VotingRegressor`) of smooth `(128, 128, 64)` `tanh` MLPs** trained on **4,554 clean unmodified wind-tunnel points across 79 airfoils**, evaluated via **5-fold `GroupKFold` by airfoil** (testing generalization on completely unseen airfoils with zero angle-of-attack leakage):
 
-| Target | Estimators | Max Depth | Learning Rate | Held-Out Unseen Airfoil $R^2$ | RMSE | MAE |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **$C_l$ (Lift)** | 500 | 7 | 0.05 | **0.9480** | 0.11287 | 0.08676 |
-| **$C_d$ (Drag)** | 500 | 7 | 0.05 | **0.6180** | 0.00866 | 0.00468 |
-| **$C_m$ (Moment)** | 400 | 6 | 0.05 | **0.4677** | 0.03344 | 0.02513 |
+| Target | Architecture | 5-Fold Unseen Airfoil $R^2$ | RMSE | MAE |
+| :--- | :--- | :---: | :---: | :---: |
+| **$C_l$ (Lift)** | 5-seed `tanh` MLP `(128, 128, 64)` | **0.9807** | 0.07266 | 0.05240 |
+| **$C_d$ (Drag, $\ln C_d$ target)** | 5-seed `tanh` MLP `(128, 128, 64)` | **0.6874** | 0.00829 | 0.00341 *(Cruise $\le 0.04$: **0.00225**)* |
+| **$C_m$ (Moment)** | 5-seed `tanh` MLP `(128, 128, 64)` | **0.8775** | 0.01675 | 0.01182 |
 
 ---
 
